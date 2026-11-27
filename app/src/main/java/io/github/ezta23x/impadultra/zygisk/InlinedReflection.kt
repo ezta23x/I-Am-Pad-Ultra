@@ -1,4 +1,4 @@
-package com.impad.pro.zygisk
+package io.github.ezta23x.impadultra.zygisk
 
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Member

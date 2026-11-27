@@ -1,6 +1,6 @@
 @file:Suppress("LocalVariableName")
 
-package com.impad.pro.zygisk
+package io.github.ezta23x.impadultra.zygisk
 
 import android.util.Log
 import androidx.annotation.Keep
@@ -9,9 +9,9 @@ import com.android.dx.FieldId
 import com.android.dx.MethodId
 import com.android.dx.TypeId
 import dalvik.system.DexFile
-import com.impad.pro.bridge.IHookBridge
-import com.impad.pro.bridge.IHookBridge.IMemberHookCallback
-import com.impad.pro.bridge.IHookBridge.MemberUnhookHandle
+import io.github.ezta23x.impadultra.bridge.IHookBridge
+import io.github.ezta23x.impadultra.bridge.IHookBridge.IMemberHookCallback
+import io.github.ezta23x.impadultra.bridge.IHookBridge.MemberUnhookHandle
 import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
@@ -24,27 +24,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * IHookBridge implementation for Zygisk mode.
- *
- * For each hooked method, DexMaker generates a pair of methods preserving the
- * target's static/instance calling convention. Reference parameters and
- * return values are represented as Object.
- *
- *   bridge(T0 p0, T1 p1, …) -> R (instance receiver is implicit)
- *     Boxes primitive params into Object[], calls ArtHookBridgeRuntime.dispatch,
- *     unboxes the Object result back to R.
- *
- *   backup(T0 p0, T1 p1, …) -> R
- *     Placeholder body (throws). The native hook overwrites its ArtMethod with a
- *     copy of the target's original ArtMethod so calling it via reflection invokes
- *     the original unhooked code.
- *
- * The native art_hook_method() swaps the target's entry_point to the bridge's;
- * preserving the static bit is therefore part of the ABI contract.
  */
 @Keep
 class ArtHookBridge : IHookBridge {
-
-    // ── IHookBridge metadata ──────────────────────────────────────────────────
 
     override val hookBridgeName: String = "ART 钩子"
     override val frameworkName: String = "Zygisk"
@@ -55,8 +37,6 @@ class ArtHookBridge : IHookBridge {
     private val hookCounterInternal = AtomicLong(0L)
     override val hookCounter: Long get() = hookCounterInternal.get()
     override val hookedMethods: Set<Member?> get() = ArtHookBridgeRuntime.hookedMembers()
-
-    // ── Hook ─────────────────────────────────────────────────────────────────
 
     override fun hookMethod(
         member: Member,
@@ -79,9 +59,6 @@ class ArtHookBridge : IHookBridge {
             "hookMethod: cannot hook interface member $member"
         }
 
-        // Fast path for an existing native hook. Registration and unhook remain
-        // serialized, but DEX generation for a new hook must not hold this
-        // process-wide lock: DexMaker/loadClass can take tens of milliseconds.
         val existingHandle = synchronized(ArtHookBridgeRuntime.hookLock) {
             val existingId = ArtHookBridgeRuntime.getHookId(member)
                 ?: return@synchronized null
@@ -90,9 +67,6 @@ class ArtHookBridge : IHookBridge {
         }
         if (existingHandle != null) return existingHandle
 
-        // Another thread may install this member while this runs. Its generated
-        // class then becomes unreachable, and the second locked check below
-        // attaches this callback to the already-installed native hook.
         val bridge = generateBridgePair(member)
         val (hookId, registration) = synchronized(ArtHookBridgeRuntime.hookLock) {
             val existingId = ArtHookBridgeRuntime.getHookId(member)
@@ -106,11 +80,7 @@ class ArtHookBridge : IHookBridge {
                     "art_get_art_method returned 0 for $member"
                 }
 
-                // Register first so dispatch() has an entry before any calls.
                 val newId = ArtHookBridgeRuntime.register(member, bridge.backupMethod, bridge.dexFile)
-
-                // Write hookId into the generated class's static field.
-                // Must happen before nativeHookMethod installs the entry_point.
                 bridge.setHookId(newId)
 
                 val rc = nativeHookMethod(targetArt, backupArt, bridgeArt, newId)
@@ -122,23 +92,15 @@ class ArtHookBridge : IHookBridge {
                 hookCounterInternal.incrementAndGet()
                 newId
             }
-            // Pair callback registration with the native hook lifecycle. A
-            // concurrent final unhook must never remove the entry in the gap
-            // between installing/looking up a hook and adding this callback.
             id to ArtHookBridgeRuntime.addCallback(id, callback, priority)
         }
 
         return ArtUnhookHandle(member, callback, hookId, registration)
     }
 
-    // ── Deoptimize (unsupported) ──────────────────────────────────────────────
-
     override fun deoptimize(executable: Executable): Boolean = false
 
-    /** Called after NativeLoader has loaded every module-provided native library. */
     internal fun hideLoadedModuleLibraries(): Boolean = nativeHideLoadedModuleLibraries()
-
-    // ── Invoke original ───────────────────────────────────────────────────────
 
     override fun invokeOriginalMethod(method: Method, thisObject: Any?, args: Array<Any?>): Any? =
         ArtHookBridgeRuntime.invokeOriginal(method, thisObject, args)
@@ -153,9 +115,6 @@ class ArtHookBridge : IHookBridge {
             return constructor.newInstance(*args) as T
         }
 
-        // Constructor.newInstance() would re-enter the hooked ArtMethod. Match
-        // LSPlant's origin path: allocate without initialization, then invoke
-        // the copied original constructor through the backup ArtMethod.
         @Suppress("UNCHECKED_CAST")
         val instance = nativeAllocateInstance(constructor.declaringClass) as T
         val originArgs = arrayOfNulls<Any>(args.size)
@@ -164,17 +123,12 @@ class ArtHookBridge : IHookBridge {
         return instance
     }
 
-    // ── BridgePair ────────────────────────────────────────────────────────────
-
     private data class BridgePair(
         val bridgeMethod: Method,
         val backupMethod: Method,
         val dexFile: DexFile,
-        /** Call this after registration to write the hookId into the generated class. */
         val setHookId: (Long) -> Unit,
     )
-
-    // ── DexMaker bridge generation ────────────────────────────────────────────
 
     @Suppress("PrivatePropertyName")
     private val OBJ = TypeId.OBJECT as TypeId<Any>
@@ -185,35 +139,19 @@ class ArtHookBridge : IHookBridge {
     @Suppress("PrivatePropertyName")
     private val INT_TID = TypeId.INT
 
-    /**
-     * Generates a class with two methods matching [target]'s calling convention.
-     *
-     * Bridge body:
-     *   1. Read static field `hookId`.
-     *   2. Allocate `Object[] args` of length == target param count.
-     *   3. For each param: box primitive → Object, or use reference directly.
-     *   4. Call `ArtHookBridgeRuntime.dispatch(hookId, self, args)`.
-     *   5. Unbox the returned Object to target return type (or return void).
-     *
-     * Backup body: throws UnsupportedOperationException — ArtMethod is overwritten
-     * by the native hook with a copy of target's original ArtMethod, so the body
-     * is never actually executed.
-     */
     private fun generateBridgePair(target: Executable): BridgePair {
         val targetParams: Array<Class<*>> = target.parameterTypes
         val targetReturn: Class<*> = when (target) {
             is Method         -> target.returnType
-            is Constructor<*> -> void // constructors are void at the ART level
+            is Constructor<*> -> void
             else              -> void
         }
 
         val suffix = java.lang.Long.toHexString(bridgeCounter.incrementAndGet())
-        val fqn = $$"$${"com.impad.pro"}.loader.entry.zygisk.WkBr$$$suffix"
+        val fqn = "io.github.ezta23x.impadultra.loader.entry.zygisk.WkBr$suffix"
         val descriptor = "L${fqn.replace('.', '/')};"
 
         val dm = DexMaker()
-
-        // ── TypeId helpers ────────────────────────────────────────────────────
 
         @Suppress("UNCHECKED_CAST")
         fun <T> tid(c: Class<T>): TypeId<T> = when (c) {
@@ -229,24 +167,18 @@ class ArtHookBridge : IHookBridge {
             else   -> TypeId.get(c)
         }
 
-        val classId        = TypeId.get<Any>(descriptor)
-
-
+        val classId = TypeId.get<Any>(descriptor)
         dm.declare(classId, fqn, Modifier.PUBLIC, OBJ)
 
-        // static long hookId
         val hookIdFld = classId.getField(PLONG, "hookId") as FieldId<Any, Long>
         dm.declare(hookIdFld, Modifier.PUBLIC or Modifier.STATIC, 0L)
 
-        // ArtHookBridgeRuntime.dispatch(long, Object, Object[]) -> Object
         val rtFqn = ArtHookBridgeRuntime::class.java.name.replace('.', '/')
         val rtType = TypeId.get<Any>("L$rtFqn;")
         val dispatchMid = rtType.getMethod(OBJ, "dispatch", PLONG, OBJ, OBJ_ARR) as MethodId<Any, Any>
 
         val isStatic = target is Method && target.isStatic
 
-        // Deliberately avoids referring to host-private classes from the
-        // generated DEX. Primitive types stay exact; every reference is Object.
         val dexParamClasses = Array(targetParams.size) { i ->
             if (targetParams[i].isPrimitive) targetParams[i] else Any::class.java
         }
@@ -260,7 +192,6 @@ class ArtHookBridge : IHookBridge {
         }
         val retTid = tid(dexReturnClass)
 
-        // Wrapper types for boxing/unboxing
         data class BoxInfo(
             val wrapperTid: TypeId<*>,
             val valueOfMid: MethodId<*, *>,
@@ -302,8 +233,6 @@ class ArtHookBridge : IHookBridge {
             )
         }
 
-        // ── Generate bridge / backup ──────────────────────────────────────────
-
         @Suppress("UNCHECKED_CAST")
         fun declareBridgeOrBackup(name: String, isBackup: Boolean) {
             val mid = classId.getMethod(retTid, name, *allParamTids) as MethodId<Any, Any>
@@ -312,7 +241,8 @@ class ArtHookBridge : IHookBridge {
 
             if (isBackup) {
                 val usoeTid = TypeId.get<UnsupportedOperationException>(
-                    "Ljava/lang/UnsupportedOperationException;")
+                    "Ljava/lang/UnsupportedOperationException;",
+                )
                 val strTid = TypeId.STRING
                 val exLocal = code.newLocal(usoeTid)
                 val msgLocal = code.newLocal(strTid)
@@ -324,8 +254,6 @@ class ArtHookBridge : IHookBridge {
                 return
             }
 
-            // DexMaker fixes register positions as soon as the first instruction
-            // touches a Local, so every scratch local must be allocated up front.
             val receiver = if (isStatic) null else code.getThis(classId)
             @Suppress("UNCHECKED_CAST")
             val parameterLocals = Array(targetParams.size) { i ->
@@ -357,11 +285,8 @@ class ArtHookBridge : IHookBridge {
                 code.newLocal(tid(targetReturn) as TypeId<Any>)
             }
 
-            // 1. Read hookId.
             code.sget(hookIdFld, hookIdLocal)
 
-            // 2. Get self for dispatch. The receiver is implicit for an
-            // instance method and absent for a static method.
             if (receiver == null) {
                 @Suppress("UNCHECKED_CAST")
                 code.loadConstant(selfLocal as com.android.dx.Local<Nothing?>, null)
@@ -369,11 +294,9 @@ class ArtHookBridge : IHookBridge {
                 code.cast(selfLocal, receiver)
             }
 
-            // 3. Allocate Object[] args.
             code.loadConstant(sizeLocal, targetParams.size)
             code.newArray(argsLocal, sizeLocal)
 
-            // 4. Box each param into args[i].
             for (i in targetParams.indices) {
                 val paramLocal = parameterLocals[i]
                 val idxLocal = indexLocals[i]
@@ -394,10 +317,8 @@ class ArtHookBridge : IHookBridge {
                 code.aput(argsLocal, idxLocal, argumentLocal)
             }
 
-            // 5. Call dispatch(hookId, self, args) -> Object.
             code.invokeStatic(dispatchMid, rawResultLocal, hookIdLocal, selfLocal, argsLocal)
 
-            // 6. Return (unboxing as needed).
             when {
                 targetReturn == void -> code.returnVoid()
 
@@ -422,8 +343,6 @@ class ArtHookBridge : IHookBridge {
         declareBridgeOrBackup("bridge", isBackup = false)
         declareBridgeOrBackup("backup", isBackup = true)
 
-        // ── Load generated DEX ────────────────────────────────────────────────
-
         val dexBytes = dm.generate()
         val parentLoader = ArtHookBridge::class.java.classLoader
             ?: ClassLoader.getSystemClassLoader()
@@ -443,8 +362,6 @@ class ArtHookBridge : IHookBridge {
         @Suppress("DEPRECATION")
         val genClass = dexFile.loadClass(fqn, parentLoader)
 
-        // Reference parameters are Object in the generated DEX, so reflection
-        // must look up the same erased signature.
         val reflectParams: Array<Class<*>> = dexParamClasses
         val bridgeMethod = genClass.getDeclaredMethod("bridge", *reflectParams)
         val backupMethod = genClass.getDeclaredMethod("backup", *reflectParams)
@@ -461,22 +378,19 @@ class ArtHookBridge : IHookBridge {
         )
     }
 
-    // ── Native JNI declarations (registered by the resident Zygisk SO) ───────
-
     companion object {
         private const val TAG = "ArtHookBridge"
         private val bridgeCounter = AtomicLong(0L)
 
         @JvmStatic private external fun nativeGetArtMethod(executable: Executable): Long
         @JvmStatic private external fun nativeHookMethod(
-            targetArt: Long, backupArt: Long, bridgeArt: Long, hookId: Long): Int
+            targetArt: Long, backupArt: Long, bridgeArt: Long, hookId: Long,
+        ): Int
         @JvmStatic private external fun nativeUnhookMethod(targetArt: Long, backupArt: Long): Int
         @JvmStatic private external fun nativeTrustDexFile(dexFile: DexFile): Boolean
         @JvmStatic private external fun nativeAllocateInstance(clazz: Class<*>): Any
         @JvmStatic private external fun nativeHideLoadedModuleLibraries(): Boolean
     }
-
-    // ── Unhook handle ─────────────────────────────────────────────────────────
 
     private inner class ArtUnhookHandle(
         override val member: Member,

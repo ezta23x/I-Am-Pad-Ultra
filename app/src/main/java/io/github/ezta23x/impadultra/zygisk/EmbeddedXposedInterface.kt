@@ -1,20 +1,19 @@
-package com.impad.pro.zygisk
+package io.github.ezta23x.impadultra.zygisk
 
-import android.content.pm.ApplicationInfo
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.annotation.Keep
-import com.impad.pro.bridge.IHookBridge
+import io.github.ezta23x.impadultra.bridge.IHookBridge
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
-import java.lang.reflect.Constructor
 
 /**
- * libxposed 101 [XposedInterface] implementation backed by the Zygisk [ArtHookBridge].
- * Installed onto impad's `HookEntrance` via `attachFramework(...)` so every
- * `hook(exec).intercept { … }` from the module routes onto the ART bridge.
+ * libxposed 101 [XposedInterface] implementation backed by the Zygisk [IHookBridge].
+ * Fixed nullable returns for static/void invocations and honors [XposedInterface.ExceptionMode.PROTECTIVE].
  */
 @Keep
 class EmbeddedXposedInterface(
@@ -49,12 +48,12 @@ class EmbeddedXposedInterface(
         EmbeddedCtorInvoker(bridge, constructor) as XposedInterface.CtorInvoker<T>
 
     override fun log(p0: Int, p1: String?, p2: String) {
-        Log.println(p0, p1 ?: getFrameworkName(), p2)
+        runCatching { Log.println(p0, p1 ?: getFrameworkName(), p2) }
     }
 
     override fun log(p0: Int, p1: String?, p2: String, p3: Throwable?) {
         val text = p2 + (if (p3 == null) "" else "\n" + p3.stackTraceToString())
-        Log.println(p0, p1 ?: getFrameworkName(), text)
+        runCatching { Log.println(p0, p1 ?: getFrameworkName(), text) }
     }
 
     override fun getModuleApplicationInfo(): ApplicationInfo =
@@ -71,15 +70,13 @@ class EmbeddedXposedInterface(
     }
 }
 
-// ───── HookBuilder ───────────────────────────────────────────────────────────
-
 private class EmbeddedHookBuilder(
     private val bridge: IHookBridge,
     private val executable: Executable,
 ) : XposedInterface.HookBuilder {
 
     private var priority = 0
-    private var exceptionMode: XposedInterface.ExceptionMode? = null
+    private var exceptionMode: XposedInterface.ExceptionMode = XposedInterface.ExceptionMode.DEFAULT
 
     override fun setPriority(priority: Int): XposedInterface.HookBuilder {
         this.priority = priority
@@ -92,17 +89,29 @@ private class EmbeddedHookBuilder(
     }
 
     override fun intercept(hooker: XposedInterface.Hooker): XposedInterface.HookHandle {
+        val protective = exceptionMode == XposedInterface.ExceptionMode.PROTECTIVE
         val handle = bridge.hookMethod(
             executable,
             object : IHookBridge.IMemberHookCallback {
                 override fun beforeHookedMember(param: IHookBridge.IMemberHookParam) {
+                    val chain = EmbeddedChain(bridge, executable, param)
                     try {
-                        val chain = EmbeddedChain(bridge, executable, param)
                         val result: Any? = hooker.intercept(chain)
                         param.result = result
                         param.extra = chain
                     } catch (t: Throwable) {
-                        param.throwable = t
+                        if (!protective) {
+                            param.throwable = t
+                            return
+                        }
+                        runCatching { Log.e("EmbeddedHook", "Protective hook caught exception in $executable", t) }
+                        if (!chain.proceeded) {
+                            try {
+                                param.result = chain.proceed()
+                            } catch (origError: Throwable) {
+                                param.throwable = origError
+                            }
+                        }
                     }
                 }
 
@@ -110,11 +119,9 @@ private class EmbeddedHookBuilder(
             },
             priority,
         )
-        return EmbeddedHookHandle(bridge, executable, handle)
+        return EmbeddedHookHandle(executable, handle)
     }
 }
-
-// ───── Chain ─────────────────────────────────────────────────────────────────
 
 private class EmbeddedChain(
     private val bridge: IHookBridge,
@@ -122,54 +129,60 @@ private class EmbeddedChain(
     private val param: IHookBridge.IMemberHookParam,
 ) : XposedInterface.Chain {
 
+    var proceeded: Boolean = false
+        private set
+
     override fun getExecutable(): Executable = executable
 
-    override fun getThisObject(): Any = param.thisObject as Any
+    override fun getThisObject(): Any? = param.thisObject
 
     @Suppress("UNCHECKED_CAST")
     override fun getArgs(): List<Any> = param.args.asList() as List<Any>
 
-    override fun getArg(i: Int): Any = param.args[i] as Any
+    override fun getArg(i: Int): Any? = param.args[i]
 
-    override fun proceed(): Any {
-        param.result = invokeOriginal(param.args)
-        return param.result as Any
+    override fun proceed(): Any? {
+        proceeded = true
+        val res = invokeOriginal(param.thisObject, param.args)
+        param.result = res
+        return res
     }
 
-    override fun proceed(p0: Array<Any>): Any {
+    override fun proceed(p0: Array<Any>): Any? {
+        proceeded = true
         @Suppress("UNCHECKED_CAST")
-        param.result = invokeOriginal(p0 as Array<Any?>)
-        return param.result as Any
+        val res = invokeOriginal(param.thisObject, p0 as Array<Any?>)
+        param.result = res
+        return res
     }
 
-    override fun proceedWith(p0: Any): Any {
-        param.result = invokeWithReceiver(p0, param.args)
-        return param.result as Any
+    override fun proceedWith(p0: Any): Any? {
+        proceeded = true
+        val res = invokeOriginal(p0, param.args)
+        param.result = res
+        return res
     }
 
-    override fun proceedWith(p0: Any, p1: Array<Any>): Any {
+    override fun proceedWith(p0: Any, p1: Array<Any>): Any? {
+        proceeded = true
         @Suppress("UNCHECKED_CAST")
-        param.result = invokeWithReceiver(p0, p1 as Array<Any?>)
-        return param.result as Any
+        val res = invokeOriginal(p0, p1 as Array<Any?>)
+        param.result = res
+        return res
     }
 
-    private fun invokeOriginal(args: Array<Any?>): Any? {
-        val m = executable as? Method
-            ?: error("embedded chain only supports Method hooks")
-        return bridge.invokeOriginalMethod(m, param.thisObject, args)
-    }
-
-    private fun invokeWithReceiver(thisObject: Any?, args: Array<Any?>): Any? {
-        val m = executable as? Method
-            ?: error("embedded chain only supports Method hooks")
-        return bridge.invokeOriginalMethod(m, thisObject, args)
+    @Suppress("UNCHECKED_CAST")
+    private fun invokeOriginal(thisObject: Any?, args: Array<Any?>): Any? = when (executable) {
+        is Method -> bridge.invokeOriginalMethod(executable, thisObject, args)
+        is Constructor<*> -> {
+            bridge.invokeOriginalConstructor(executable as Constructor<Any?>, thisObject, args)
+            null
+        }
+        else -> error("unsupported executable: $executable")
     }
 }
 
-// ───── HookHandle + Invokers ─────────────────────────────────────────────────
-
 private class EmbeddedHookHandle(
-    private val bridge: IHookBridge,
     private val executable: Executable,
     private val handle: IHookBridge.MemberUnhookHandle,
 ) : XposedInterface.HookHandle {
@@ -188,16 +201,16 @@ private class EmbeddedMethodInvoker(
 
     override fun setType(p0: XposedInterface.Invoker.Type): EmbeddedMethodInvoker = this
 
-    override fun invoke(p0: Any, vararg p1: Any): Any {
+    override fun invoke(p0: Any, vararg p1: Any): Any? {
         @Suppress("UNCHECKED_CAST")
         val arr = p1 as Array<Any?>
-        return bridge.invokeOriginalMethod(method, p0, arr) as Any
+        return bridge.invokeOriginalMethod(method, p0, arr)
     }
 
-    override fun invokeSpecial(p0: Any, vararg p1: Any): Any {
+    override fun invokeSpecial(p0: Any, vararg p1: Any): Any? {
         @Suppress("UNCHECKED_CAST")
         val arr = p1 as Array<Any?>
-        return bridge.invokeOriginalMethod(method, p0, arr) as Any
+        return bridge.invokeOriginalMethod(method, p0, arr)
     }
 }
 
@@ -208,18 +221,18 @@ private class EmbeddedCtorInvoker(
 
     override fun setType(p0: XposedInterface.Invoker.Type): XposedInterface.CtorInvoker<Any> = this
 
-    override fun invoke(p0: Any, vararg p1: Any): Any {
-        @Suppress("UNCHECKED_CAST")
+    @Suppress("UNCHECKED_CAST")
+    override fun invoke(p0: Any, vararg p1: Any): Any? {
         val arr = p1 as Array<Any?>
         bridge.invokeOriginalConstructor(constructor as Constructor<Any?>, p0, arr)
-        return null as Any
+        return null
     }
 
-    override fun invokeSpecial(p0: Any, vararg p1: Any): Any {
-        @Suppress("UNCHECKED_CAST")
+    @Suppress("UNCHECKED_CAST")
+    override fun invokeSpecial(p0: Any, vararg p1: Any): Any? {
         val arr = p1 as Array<Any?>
         bridge.invokeOriginalConstructor(constructor as Constructor<Any?>, p0, arr)
-        return null as Any
+        return null
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -229,6 +242,6 @@ private class EmbeddedCtorInvoker(
 
     @Suppress("UNCHECKED_CAST")
     override fun <U : Any> newInstanceSpecial(p0: Class<U>, vararg p1: Any): U {
-        return p0.cast(bridge.newInstanceOrigin(constructor as Constructor<Any?>, *p1))
+        return p0.cast(bridge.newInstanceOrigin(constructor as Constructor<Any?>, *p1))!!
     }
 }

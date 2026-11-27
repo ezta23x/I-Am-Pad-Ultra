@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# impad pro — Zygisk 模块打包脚本（NAS 本地执行）
+# I'm Pad Ultra — Zygisk 模块打包脚本
 #
 # 输入：
 #   - native 已编译产物: impad-zygisk/native/target/<abi>/release/libimpad_zygisk.so
@@ -13,57 +13,67 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ZDIR="$ROOT/impad-zygisk"
-NATIVE="$ZDIR/native"
 TEMPLATE="$ZDIR/template"
 
 SONAME=impad_zygisk
-MODULE_ID=impad_zygisk
-MODULE_NAME="impad pro Zygisk"
-AUTHOR="SymonChu"
-DESCRIPTION="impad pro — Zygisk mode. 平板登录伪装 for 11 宿主（微信/QQ/TIM/企微/钉钉/小红书/拼多多/国航之翼/粤政易/中电建/中建）。"
+MODULE_ID=impad_ultra_zygisk
+MODULE_NAME="I'm Pad Ultra (Zygisk)"
+AUTHOR="ezta23x"
+DESCRIPTION="I'm Pad Ultra — Zygisk mode. 平板登录伪装 for 11 宿主（微信/QQ/TIM/企微/钉钉/小红书/拼多多/国航之翼/粤政易/中电建/中建）。"
 
-# 版本：取 git 提交数作 versionCode，versionName 用固定值
-VERSION_CODE=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)
-VERSION_NAME=1.0.0
+VERSION_CODE=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)
+DEFAULT_VER=$(grep -E 'versionName\s*=' "$ROOT/app/build.gradle.kts" | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+VERSION_NAME="${VERSION_NAME:-${DEFAULT_VER:-1.1.0}}"
 
-# 从已编译 native 找 .so
 SO_ARM64="$ZDIR/native/target/aarch64-linux-android/release/libimpad_zygisk.so"
 SO_ARM="$ZDIR/native/target/armv7-linux-androideabi/release/libimpad_zygisk.so"
 
-# payload APK（第一个参数可覆盖）
 PAYLOAD_APK="${1:-$ROOT/app/build/outputs/apk/debug/app-debug.apk}"
+
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
 
 work="$ZDIR/output/module"
 rm -rf "$work"
 mkdir -p "$work"
 
-echo "[1/6] 拷贝 template -> $work"
+echo "[1/7] 拷贝 template -> $work"
 cp -r "$TEMPLATE"/. "$work"/
 
-echo "[2/6] 解析 module.prop 占位符"
-sed -i "s/\${moduleId}/$MODULE_ID/g" "$work/module.prop"
-sed -i "s/\${moduleName}/$MODULE_NAME/g" "$work/module.prop"
-sed -i "s/\${versionName}/$VERSION_NAME/g" "$work/module.prop"
-sed -i "s/\${versionCode}/$VERSION_CODE/g" "$work/module.prop"
+echo "[2/7] 解析 module.prop 占位符"
+MODULE_ID="$MODULE_ID" MODULE_NAME="$MODULE_NAME" VERSION_NAME="$VERSION_NAME" VERSION_CODE="$VERSION_CODE" \
+  perl -pi -e 's/\$\{moduleId\}/$ENV{MODULE_ID}/g; s/\$\{moduleName\}/$ENV{MODULE_NAME}/g; s/\$\{versionName\}/$ENV{VERSION_NAME}/g; s/\$\{versionCode\}/$ENV{VERSION_CODE}/g;' \
+  "$work/module.prop"
 
-echo "[3/6] 替换脚本占位符 (@DEBUG@/@SONAME@/@SUPPORTED_ABIS@)"
+echo "[3/7] 替换脚本占位符 (@DEBUG@/@SONAME@/@SUPPORTED_ABIS@)"
 for f in customize.sh post-fs-data.sh service.sh; do
-  sed -i "s/@DEBUG@/false/g; s/@SONAME@/$SONAME/g; s/@SUPPORTED_ABIS@/arm arm64/g" "$work/$f"
+  SONAME="$SONAME" perl -pi -e 's/\@DEBUG\@/false/g; s/\@SONAME\@/$ENV{SONAME}/g; s/\@SUPPORTED_ABIS\@/arm arm64/g;' \
+    "$work/$f"
 done
 
-echo "[4/6] 复制 native .so"
+echo "[4/7] 复制 native .so"
 mkdir -p "$work/lib/arm64-v8a" "$work/lib/armeabi-v7a"
 cp "$SO_ARM64" "$work/lib/arm64-v8a/lib$SONAME.so"
 [ -f "$SO_ARM" ] && cp "$SO_ARM" "$work/lib/armeabi-v7a/lib$SONAME.so"
 
-echo "[5/6] 复制 payload APK"
+echo "[5/7] 复制 payload APK"
 mkdir -p "$work/payload"
 cp "$PAYLOAD_APK" "$work/payload/impad.apk"
 
-echo "[6/6] 打包 ZIP"
+echo "[6/7] 生成 SHA-256 校验文件"
+while IFS= read -r -d '' file; do
+  sha256_hex "$file" > "$file.sha256"
+done < <(find "$work" -type f ! -name '*.sha256' -print0)
+
+echo "[7/7] 打包 ZIP"
 REL="$ZDIR/release"
 mkdir -p "$REL"
-ZIP="$REL/impad_zygisk-$VERSION_CODE-$VERSION_NAME.zip"
+ZIP="$REL/ImPad-Ultra-v${VERSION_NAME}-zygisk.zip"
 rm -f "$ZIP"
 (
   cd "$work"

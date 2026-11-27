@@ -1,4 +1,4 @@
-package com.impad.pro.bridge
+package io.github.ezta23x.impadultra.bridge
 
 import androidx.annotation.Keep
 import java.lang.reflect.Constructor

@@ -99,6 +99,7 @@ extern "C" fn jni_allocate_instance(
 
 extern "C" fn jni_hide_loaded_module_libraries(_env: *mut RawJNIEnv, _class: jclass) -> jboolean {
     let ok = crate::so_hider::hide_path("libdexkit.so") >= 0
+        && crate::so_hider::hide_path(".oat_rt_jni.so") >= 0
         && crate::so_hider::hide_path("libimpad_native.so") >= 0
         && crate::so_hider::hide_path("libmmkv.so") >= 0;
     if ok { JNI_TRUE } else { JNI_FALSE }
@@ -169,7 +170,7 @@ pub unsafe fn register_hook_bridge_natives(env: *mut RawJNIEnv, class_loader: jo
     let class = load_class_from_loader(
         env,
         class_loader,
-        "com.impad.pro.zygisk.ArtHookBridge",
+        "io.github.ezta23x.impadultra.zygisk.ArtHookBridge",
     );
     if class.is_null() {
         loge!("Zygisk: failed to load ArtHookBridge class");
@@ -230,7 +231,7 @@ pub unsafe fn register_entry_natives(env: *mut RawJNIEnv, class_loader: jobject)
     let class = load_class_from_loader(
         env,
         class_loader,
-        "com.impad.pro.zygisk.ZygiskEntry",
+        "io.github.ezta23x.impadultra.zygisk.ZygiskEntry",
     );
     if class.is_null() {
         loge!("Zygisk: failed to load ZygiskEntry class");

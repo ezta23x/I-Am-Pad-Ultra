@@ -1,9 +1,9 @@
-package com.impad.pro.zygisk
+package io.github.ezta23x.impadultra.zygisk
 
 import android.util.Log
 import androidx.annotation.Keep
-import com.impad.pro.bridge.IClassLoaderHelper
-import com.impad.pro.bridge.ILoaderService
+import io.github.ezta23x.impadultra.bridge.IClassLoaderHelper
+import io.github.ezta23x.impadultra.bridge.ILoaderService
 
 @Keep
 internal class ZygiskLoaderService(
@@ -16,7 +16,7 @@ internal class ZygiskLoaderService(
 
     override val loaderName: String = "Zygisk 加载器"
 
-    override val entryPointName: String = "com.impad.pro.zygisk.ZygiskEntry"
+    override val entryPointName: String = "io.github.ezta23x.impadultra.zygisk.ZygiskEntry"
 
     override val loaderVersionName: String get() = versionName
 

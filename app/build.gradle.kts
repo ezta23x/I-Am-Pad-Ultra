@@ -3,24 +3,44 @@ plugins {
 }
 
 android {
-    namespace = "com.impad.pro"
+    namespace = "io.github.ezta23x.impadultra"
     compileSdk = 36
 
     defaultConfig {
-        // applicationId 必须与 LSPosed 模块仓库（Xposed-Modules-Repo）的仓库名一致。
-        // 官方 bot 只自动放行两类包名：以 io.github.<用户名>. 开头，或包名反解的根域名挂有
-        // TXT 记录 lsposed-modules-repo-verification=<用户名>。com.impad.pro 反解根域为 impad.com
-        // （非本项目所有），故改用 io.github.symonchu.*。namespace 保持不变：
-        // 入口类 com.impad.pro.HookEntrance、proguard keep 规则、Zygisk JNI 类名都依赖它。
-        applicationId = "io.github.symonchu.impadpro"
+        applicationId = "io.github.ezta23x.impadultra"
         minSdk = 27
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.2.1"
+        versionCode = 18
+        versionName = "1.1.0"
     }
+
+    val releaseStorePath = System.getenv("ANDROID_KEYSTORE_FILE")
+        ?: (findProperty("releaseStoreFile") as String?)
+    val releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        ?: (findProperty("releaseStorePassword") as String?)
+    val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+        ?: (findProperty("releaseKeyAlias") as String?)
+    val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+        ?: (findProperty("releaseKeyPassword") as String?)
+
+    signingConfigs {
+        if (!releaseStorePath.isNullOrBlank() &&
+            !releaseStorePassword.isNullOrBlank() &&
+            !releaseKeyAlias.isNullOrBlank() &&
+            !releaseKeyPassword.isNullOrBlank()
+        ) {
+            create("release") {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -37,6 +57,10 @@ android {
     buildFeatures {
         buildConfig = true
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -46,4 +70,7 @@ dependencies {
     compileOnly(libs.libxposed.api)
     implementation(libs.dexmaker)
     implementation(libs.androidx.annotation)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.libxposed.api)
 }

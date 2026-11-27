@@ -24,6 +24,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "impad pro"
+rootProject.name = "I-Am-Pad-Ultra"
 include(":app")
- 

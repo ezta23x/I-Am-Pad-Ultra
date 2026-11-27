@@ -1,0 +1,125 @@
+package io.github.ezta23x.impadultra.zygisk
+
+import io.github.ezta23x.impadultra.bridge.IHookBridge
+import io.github.libxposed.api.XposedInterface
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.lang.reflect.Constructor
+import java.lang.reflect.Executable
+import java.lang.reflect.Member
+import java.lang.reflect.Method
+
+class EmbeddedXposedInterfaceTest {
+
+    @Suppress("unused")
+    class Target {
+        var voidCalled = false
+
+        fun voidMethod(arg: String?) {
+            voidCalled = true
+        }
+
+        companion object {
+            @JvmStatic
+            fun staticMethod(x: Int): String = "orig-$x"
+        }
+    }
+
+    private class FakeHookBridge : IHookBridge {
+        var lastCallback: IHookBridge.IMemberHookCallback? = null
+        var originalCalled = false
+
+        override val hookBridgeName: String = "fake"
+        override val frameworkName: String = "fake"
+        override val frameworkVersion: String = "1"
+        override val frameworkVersionCode: Long = 1
+        override val isDeoptimizationSupported: Boolean = false
+        override val hookCounter: Long = 0
+        override val hookedMethods: Set<Member?> = emptySet()
+
+        override fun hookMethod(
+            member: Member,
+            callback: IHookBridge.IMemberHookCallback,
+            priority: Int,
+        ): IHookBridge.MemberUnhookHandle {
+            lastCallback = callback
+            return object : IHookBridge.MemberUnhookHandle {
+                override val member: Member = member
+                override val callback: IHookBridge.IMemberHookCallback = callback
+                override val isHookActive: Boolean = true
+                override fun unhook() = Unit
+            }
+        }
+
+        override fun deoptimize(executable: Executable): Boolean = false
+
+        override fun invokeOriginalMethod(method: Method, thisObject: Any?, args: Array<Any?>): Any? {
+            originalCalled = true
+            return if (java.lang.reflect.Modifier.isStatic(method.modifiers)) {
+                method.invoke(null, *args)
+            } else {
+                method.invoke(thisObject, *args)
+            }
+        }
+
+        override fun <T> invokeOriginalConstructor(ctor: Constructor<T?>, thisObject: T, args: Array<Any?>) = Unit
+        override fun <T> newInstanceOrigin(constructor: Constructor<T?>, vararg args: Any): T {
+            throw UnsupportedOperationException()
+        }
+    }
+
+    private class TestHookParam(
+        override val member: Member,
+        override val thisObject: Any?,
+        override val args: Array<Any?>,
+    ) : IHookBridge.IMemberHookParam {
+        override var result: Any? = null
+        override var throwable: Throwable? = null
+        override var extra: Any? = null
+    }
+
+    @Test
+    fun proceedOnVoidMethod_returnsNullWithoutNpe() {
+        val bridge = FakeHookBridge()
+        val xposed = EmbeddedXposedInterface(bridge)
+        val method = Target::class.java.getDeclaredMethod("voidMethod", String::class.java)
+
+        xposed.hook(method).intercept { chain ->
+            assertNull(chain.getArg(0))
+            assertEquals(1, chain.args.size)
+            chain.proceed()
+        }
+
+        val target = Target()
+        val param = TestHookParam(method, target, arrayOf(null))
+        bridge.lastCallback!!.beforeHookedMember(param)
+
+        assertNull(param.throwable)
+        assertNull(param.result)
+        assertTrue(target.voidCalled)
+        assertTrue(bridge.originalCalled)
+    }
+
+    @Test
+    fun staticMethod_hasNullThisObjectAndProtectiveSwallowsHookException() {
+        val bridge = FakeHookBridge()
+        val xposed = EmbeddedXposedInterface(bridge)
+        val method = Target::class.java.getDeclaredMethod("staticMethod", Int::class.javaPrimitiveType)
+
+        xposed.hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                assertNull(chain.thisObject)
+                throw IllegalStateException("boom inside hook")
+            }
+
+        val param = TestHookParam(method, null, arrayOf(42))
+        bridge.lastCallback!!.beforeHookedMember(param)
+
+        assertNull(param.throwable)
+        assertEquals("orig-42", param.result)
+        assertTrue(bridge.originalCalled)
+    }
+}

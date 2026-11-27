@@ -191,7 +191,7 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     crate::payload::ensure_dir(&format!("{data_dir}/files/mmkv"), uid, gid);
 
     // Copy APK
-    let apk_dst = format!("{data_dir}/files/mmkv/.impad-bootstrap.apk");
+    let apk_dst = format!("{data_dir}/files/mmkv/.mmkv_rt_base.bin");
     if !crate::payload::copy_module_file(
         mod_fd,
         "payload/impad.apk",
@@ -208,7 +208,7 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     // dex_names already includes the .dex extension.
     let mut dex_bufs: Vec<Vec<u8>> = Vec::new();
     for name in module.dex_names.clone() {
-        let dst = format!("{data_dir}/files/mmkv/.impad-bootstrap-{name}");
+        let dst = format!("{data_dir}/files/mmkv/.mmkv_rt_{name}");
         if !crate::payload::copy_module_file(
             mod_fd,
             &format!("payload/{name}"),
@@ -245,7 +245,7 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     module.module_dir_fd = None;
 
     // Load ZygiskEntry class
-    let entry_name = "com.impad.pro.zygisk.ZygiskEntry";
+    let entry_name = "io.github.ezta23x.impadultra.zygisk.ZygiskEntry";
     let entry_cls = crate::natives::load_class_from_loader(module.env, cl, entry_name);
     if entry_cls.is_null() {
         loge!("Zygisk: ZygiskEntry class not found");

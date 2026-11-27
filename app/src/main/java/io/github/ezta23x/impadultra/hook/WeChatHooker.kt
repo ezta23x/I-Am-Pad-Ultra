@@ -1,0 +1,88 @@
+package io.github.ezta23x.impadultra.hook
+
+import android.util.Log
+import io.github.ezta23x.impadultra.BuildConfig
+import io.github.ezta23x.impadultra.core.AppHooker
+import io.github.ezta23x.impadultra.core.DexMethodCache
+import io.github.ezta23x.impadultra.core.afterApplicationAttach
+import io.github.ezta23x.impadultra.core.hookDexMethodToReturn
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface
+import java.lang.reflect.Modifier
+import kotlin.coroutines.Continuation
+
+internal class WeChatHooker : AppHooker {
+
+    override val name: String = "WeChat"
+
+    companion object {
+        private const val TAG = "${BuildConfig.APPLICATION_ID}.WeChat"
+    }
+
+    override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
+        param.packageName.contains("com.tencent.mm")
+
+    override fun hook(
+        module: XposedModule,
+        param: XposedModuleInterface.PackageReadyParam,
+        processName: String?,
+    ) {
+        if (processName != null && processName != param.packageName) {
+            return
+        }
+        module.afterApplicationAttach(param.classLoader, TAG) { context ->
+            val cache = DexMethodCache(module, context)
+            val classLoader = context.classLoader
+
+            runCatching {
+                module.hookDexMethodToReturn(cache, "m_w1", classLoader, true, protective = true) {
+                    findMethod {
+                        excludePackages("android", "androidx", "com")
+                        matcher {
+                            modifiers(Modifier.PUBLIC or Modifier.FINAL)
+                            paramCount(3)
+                            paramTypes(
+                                String::class.java,
+                                String::class.java,
+                                Continuation::class.java,
+                            )
+                            usingStrings(
+                                "MicroMsg.CgiCheckLoginAsPad",
+                                "/cgi-bin/micromsg-bin/checkloginaspad",
+                            )
+                        }
+                    }.single().toDexMethod()
+                }
+            }.onFailure {
+                module.log(Log.ERROR, TAG, "WeChat checkLoginAsPad hook failed: ${it.message}")
+            }
+
+            runCatching {
+                module.hookDexMethodToReturn(cache, "m_w2", classLoader, true, protective = true) {
+                    findMethod {
+                        searchPackages("com.tencent.mm.ui")
+                        matcher {
+                            modifiers(Modifier.PUBLIC or Modifier.STATIC)
+                            paramCount(0)
+                            usingStrings("royole", "tecno", "ro.os_foldable_screen_support")
+                            returnType(Boolean::class.javaPrimitiveType!!)
+                        }
+                    }.singleOrNull()?.toDexMethod() ?: findMethod {
+                        searchPackages("com.tencent.mm.ui")
+                        matcher {
+                            modifiers(Modifier.PUBLIC or Modifier.STATIC)
+                            paramCount(0)
+                            returnType(Boolean::class.javaPrimitiveType!!)
+                            invokeMethods {
+                                add { usingStrings("royole") }
+                                add { usingStrings("ro.os_foldable_screen_support") }
+                            }
+                        }
+                    }.single().toDexMethod()
+                }
+            }.onFailure {
+                module.log(Log.ERROR, TAG, "WeChat isFoldableDevice hook failed: ${it.message}")
+            }
+        }
+    }
+}

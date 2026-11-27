@@ -1,0 +1,226 @@
+package io.github.ezta23x.impadultra.core
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import io.github.ezta23x.impadultra.BuildConfig
+import io.github.libxposed.api.XposedModule
+import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.wrap.DexMethod
+import java.io.File
+import java.lang.reflect.Method
+import java.util.Properties
+
+/**
+ * File-backed, host-version-aware cache for resolved DexKit method descriptors.
+ *
+ * Stores descriptors inside Android's `code_cache` directory using a neutral
+ * filename (`.oat_profile_meta`) instead of `shared_prefs`, so Android's "Clear Cache"
+ * cleanly resets it and security SDKs scanning `shared_prefs` do not see module
+ * identifiers. Closes [DexKitBridge] immediately on cache misses to free native memory.
+ */
+internal class DexMethodCache private constructor(
+    private val cacheFile: File?,
+    private val hostFingerprint: String,
+    private val logger: (Int, String, String) -> Unit,
+) {
+    constructor(module: XposedModule, context: Context) : this(
+        cacheFile = resolveCodeCacheDir(context)?.let { File(it, CACHE_FILE_NAME) },
+        hostFingerprint = computeHostFingerprint(context),
+        logger = { priority, tag, msg -> module.log(priority, tag, msg) },
+    ) {
+        cleanupLegacyTraces(context)
+    }
+
+    companion object {
+        private const val TAG = "DexMethodCache"
+        internal const val CACHE_FILE_NAME = ".oat_profile_meta"
+        private const val KEY_FINGERPRINT = "_fp"
+
+        internal fun forTesting(
+            cacheDir: File,
+            hostFingerprint: String,
+            logger: (Int, String, String) -> Unit = { _, _, _ -> },
+        ): DexMethodCache = DexMethodCache(
+            cacheFile = File(cacheDir, CACHE_FILE_NAME),
+            hostFingerprint = hostFingerprint,
+            logger = logger,
+        )
+
+        private fun cleanupLegacyTraces(context: Context) {
+            runCatching {
+                val dataDir = context.applicationInfo?.dataDir?.takeIf { it.isNotBlank() } ?: return
+                val root = File(dataDir)
+                val sharedPrefs = File(root, "shared_prefs")
+                listOf(
+                    "IAMPAD_dexkit.xml",
+                    "IAMPAD_dexkit.bak",
+                    "IM_PAD_ULTRA_dexkit.xml",
+                    "IM_PAD_ULTRA_dexkit.bak",
+                ).forEach { name ->
+                    File(sharedPrefs, name).takeIf { it.exists() }?.delete()
+                }
+                File(root, "files/impad").takeIf { it.exists() }?.deleteRecursively()
+            }
+        }
+
+        private fun resolveCodeCacheDir(context: Context): File? = runCatching {
+            val dir = context.codeCacheDir ?: File(context.applicationInfo.dataDir, "code_cache")
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+            dir.takeIf { it.isDirectory }
+        }.getOrNull()
+
+        private fun computeHostFingerprint(context: Context): String {
+            val pkgIdentity = runCatching {
+                val pm = context.packageManager
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, 0)
+                }
+                val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    info.longVersionCode
+                } else {
+                    @Suppress("DEPRECATION")
+                    info.versionCode.toLong()
+                }
+                "${versionCode}_${info.lastUpdateTime}"
+            }.getOrNull()
+
+            if (pkgIdentity != null) {
+                return "${pkgIdentity}_${BuildConfig.VERSION_CODE}"
+            }
+
+            val apkIdentity = runCatching {
+                val apk = File(context.applicationInfo.sourceDir)
+                "${apk.length()}_${apk.lastModified()}"
+            }.getOrDefault("unknown")
+
+            return "${apkIdentity}_${BuildConfig.VERSION_CODE}"
+        }
+    }
+
+    private val lock = Any()
+    private val props = Properties()
+
+    @Volatile
+    private var initialized = false
+
+    fun findOrLoad(
+        cacheKey: String,
+        classLoader: ClassLoader,
+        finder: DexKitBridge.() -> DexMethod,
+    ): Method = synchronized(lock) {
+        ensureLoaded()
+        loadCachedMethod(cacheKey, classLoader)?.let { return it }
+
+        DexKitLoader.ensureLoaded()
+        val foundMethod = DexKitBridge.create(classLoader, true).use { bridge ->
+            bridge.finder()
+        }
+        putAndFlush(cacheKey, foundMethod.serialize())
+        return foundMethod.getMethodInstance(classLoader).also {
+            logger(Log.DEBUG, TAG, "Resolved [$cacheKey]: $it")
+        }
+    }
+
+    fun tryLoadCached(cacheKey: String, classLoader: ClassLoader): Method? = synchronized(lock) {
+        ensureLoaded()
+        return loadCachedMethod(cacheKey, classLoader)
+    }
+
+    fun save(cacheKey: String, dexMethod: DexMethod) = synchronized(lock) {
+        ensureLoaded()
+        putAndFlush(cacheKey, dexMethod.serialize())
+    }
+
+    fun invalidate(cacheKey: String) = synchronized(lock) {
+        ensureLoaded()
+        if (props.remove(cacheKey) != null) {
+            flushProps()
+        }
+    }
+
+    internal fun getRaw(cacheKey: String): String? = synchronized(lock) {
+        ensureLoaded()
+        return props.getProperty(cacheKey)
+    }
+
+    internal fun putRaw(cacheKey: String, value: String) = synchronized(lock) {
+        ensureLoaded()
+        putAndFlush(cacheKey, value)
+    }
+
+    private fun ensureLoaded() {
+        if (initialized) return
+        val file = cacheFile
+        if (file != null && file.isFile) {
+            runCatching {
+                file.inputStream().buffered().use { props.load(it) }
+            }.onFailure {
+                props.clear()
+            }
+        }
+
+        val savedFingerprint = props.getProperty(KEY_FINGERPRINT)
+        if (savedFingerprint != hostFingerprint) {
+            props.clear()
+            props.setProperty(KEY_FINGERPRINT, hostFingerprint)
+            flushProps()
+            if (savedFingerprint != null) {
+                logger(
+                    Log.INFO,
+                    TAG,
+                    "Host fingerprint changed ($savedFingerprint -> $hostFingerprint), cleared cache",
+                )
+            }
+        }
+        initialized = true
+    }
+
+    private fun loadCachedMethod(cacheKey: String, classLoader: ClassLoader): Method? {
+        val serializedMethod = props.getProperty(cacheKey)?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            DexMethod(serializedMethod).getMethodInstance(classLoader)
+        }.onSuccess {
+            logger(Log.DEBUG, TAG, "Cache hit [$cacheKey]: $it")
+        }.onFailure {
+            props.remove(cacheKey)
+            flushProps()
+            logger(
+                Log.WARN,
+                TAG,
+                "Cached method invalid [$cacheKey], falling back to DexKit: ${it.message}",
+            )
+        }.getOrNull()
+    }
+
+    private fun putAndFlush(key: String, value: String) {
+        props.setProperty(key, value)
+        flushProps()
+    }
+
+    private fun flushProps() {
+        val file = cacheFile ?: return
+        runCatching {
+            val parent = file.parentFile
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs()
+            }
+            val tmp = File(parent, "${file.name}.tmp")
+            tmp.outputStream().buffered().use { out ->
+                props.store(out, null)
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+        }.onFailure {
+            logger(Log.WARN, TAG, "Failed to persist cache: ${it.message}")
+        }
+    }
+}

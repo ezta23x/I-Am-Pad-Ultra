@@ -1,22 +1,19 @@
 @file:Suppress("unused")
 
-package com.impad.pro.zygisk
+package io.github.ezta23x.impadultra.zygisk
 
 import android.content.pm.ApplicationInfo
 import android.util.Log
 import androidx.annotation.Keep
-import com.impad.pro.bridge.IHookBridge
+import io.github.ezta23x.impadultra.bridge.IHookBridge
+import io.github.ezta23x.impadultra.core.ZygiskRuntimeInfo
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Zygisk JVM entry point (impad edition).
+ * Zygisk JVM entry point (impadultra edition).
  *
  * Called from Rust postAppSpecialize:
  *   ZygiskEntry.init(processName, dataDir, apkPath)
- *
- * Rust side has already: copied module APK + DEX payload into the target app's
- * data dir, loaded them via InMemoryDexClassLoader, and registered all JNI
- * methods (ArtHookBridge natives + this entry's nativeInitialize).
  */
 @Keep
 object ZygiskEntry {
@@ -25,7 +22,6 @@ object ZygiskEntry {
     private val entryLock = Any()
     private val moduleStarted = AtomicBoolean(false)
 
-    /** Native 层对可注入进程全量注入，这里才是 impad 的「目标允许名单」。 */
     private val supportedRoots: Set<String> = setOf(
         "com.tencent.mm",
         "com.tencent.mobileqq",
@@ -60,19 +56,21 @@ object ZygiskEntry {
             try {
                 Log.i(TAG, "init process=$processName apk=$apkPath dataDir=$dataDir")
 
-                // Native 已全量注入，impad 在这里做目标允许名单把关。
                 val targetRoot = processName.substringBefore(':')
                 if (targetRoot !in supportedRoots) {
                     Log.i(TAG, "unsupported target $targetRoot, skip")
                     return
                 }
 
+                ZygiskRuntimeInfo.processName = processName
+                ZygiskRuntimeInfo.dataDir = dataDir
+                ZygiskRuntimeInfo.apkPath = apkPath
+
                 check(nativeInitialize()) { "failed to init ART hook runtime" }
 
                 val bridge: IHookBridge = ArtHookBridge()
                 val embedded = EmbeddedXposedInterface(bridge)
 
-                // Capture the host app's final ClassLoader via the factory chain.
                 val loadedApk = Class.forName("android.app.LoadedApk")
                 val createAppFactory = loadedApk.getDeclaredMethod(
                     "createAppFactory",
@@ -91,7 +89,7 @@ object ZygiskEntry {
                             val ai = param.args.getOrNull(0) as? ApplicationInfo ?: return
                             if (ai.packageName != targetRoot) return
                             val factory = param.result ?: return
-                            installFinalClassLoaderHook(bridge, embedded, factory, targetRoot)
+                            installFinalClassLoaderHook(bridge, embedded, factory, targetRoot, processName)
                         }
                     },
                     priority = 10000,
@@ -110,6 +108,7 @@ object ZygiskEntry {
         embedded: EmbeddedXposedInterface,
         appComponentFactory: Any,
         targetRoot: String,
+        processName: String,
     ) {
         try {
             val instantiateClassLoader = appComponentFactory.javaClass.getMethod(
@@ -129,7 +128,7 @@ object ZygiskEntry {
                         val ai = param.args.getOrNull(1) as? ApplicationInfo ?: return
                         if (ai.packageName != targetRoot) return
                         val hostLoader = param.result as? ClassLoader ?: return
-                        startModule(bridge, embedded, ai, hostLoader)
+                        ModuleActivator.start(bridge, embedded, ai, hostLoader, processName)
                     }
                 },
                 priority = 10,
@@ -137,15 +136,6 @@ object ZygiskEntry {
         } catch (t: Throwable) {
             Log.e(TAG, "failed to hook instantiateClassLoader", t)
         }
-    }
-
-    private fun startModule(
-        bridge: IHookBridge,
-        embedded: EmbeddedXposedInterface,
-        appInfo: ApplicationInfo,
-        hostLoader: ClassLoader,
-    ) {
-        ModuleActivator.start(bridge, embedded, appInfo, hostLoader)
     }
 
     @JvmStatic

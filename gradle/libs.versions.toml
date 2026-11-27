@@ -6,6 +6,7 @@ kavaref-core = "1.0.2"
 kavaref-extension = "1.0.2"
 dexmaker = "2.28.6"
 androidx-annotation = "1.9.1"
+junit = "4.13.2"
 
 [libraries]
 libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposedApi" }
@@ -14,7 +15,7 @@ kavaref-core = { module = "com.highcapable.kavaref:kavaref-core", version.ref = 
 kavaref-extension = { module = "com.highcapable.kavaref:kavaref-extension", version.ref = "kavaref-extension" }
 dexmaker = { module = "com.linkedin.dexmaker:dexmaker", version.ref = "dexmaker" }
 androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "androidx-annotation" }
+junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-

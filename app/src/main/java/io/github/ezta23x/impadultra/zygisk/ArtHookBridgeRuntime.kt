@@ -1,9 +1,9 @@
-package com.impad.pro.zygisk
+package io.github.ezta23x.impadultra.zygisk
 
 import android.util.Log
 import androidx.annotation.Keep
 import dalvik.system.DexFile
-import com.impad.pro.bridge.IHookBridge
+import io.github.ezta23x.impadultra.bridge.IHookBridge
 import java.lang.reflect.Constructor
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Member
@@ -25,13 +25,6 @@ internal object ArtHookBridgeRuntime {
 
     private const val TAG = "ArtHookBridgeRuntime"
 
-    // ── Internal types ────────────────────────────────────────────────────────
-
-    /**
-     * One concrete callback registration. This deliberately keeps identity
-     * equality: two hook handles may wrap the same callback object, and each
-     * handle must be able to unhook only its own registration.
-     */
     internal class PrioritizedCallback(
         val callback: IHookBridge.IMemberHookCallback,
         val priority: Int,
@@ -39,14 +32,12 @@ internal object ArtHookBridgeRuntime {
 
     internal class HookEntry(
         val member: Member,
-        val backupMethod: Method,   // DexMaker-generated backup; ArtMethod holds original code
+        val backupMethod: Method,
         @Suppress("unused")
         val dexFile: DexFile,
     ) {
         val callbacks: CopyOnWriteArrayList<PrioritizedCallback> = CopyOnWriteArrayList()
     }
-
-    // ── Mutable hook param ────────────────────────────────────────────────────
 
     internal class MutableHookParam(
         override val member: Member,
@@ -57,9 +48,6 @@ internal object ArtHookBridgeRuntime {
         private var resultValue: Any? = null
         private var throwableValue: Throwable? = null
         internal var resultSet: Boolean = false
-        // Legacy Xposed gives each callback registration its own extra slot.
-        // IdentityHashMap is intentional: two registrations may wrap the same
-        // callback object but must still not share state.
         private val callbackExtras = IdentityHashMap<PrioritizedCallback, Any?>()
         private var activeCallback: PrioritizedCallback? = null
 
@@ -69,8 +57,6 @@ internal object ArtHookBridgeRuntime {
                 resultValue = value
                 resultSet = true
                 throwableValue = null
-                // Match MethodHookParam.setResult(): setting null is still an
-                // intentional replacement and must skip the original method.
                 earlyReturn = true
             }
 
@@ -78,21 +64,17 @@ internal object ArtHookBridgeRuntime {
             get() = throwableValue
             set(value) {
                 throwableValue = value
-                // Match MethodHookParam.setThrowable(), including its unusual
-                // but documented setThrowable(null) behavior: clear any prior
-                // result and request an early null return.
                 resultValue = null
                 resultSet = false
                 earlyReturn = true
             }
+
         override var extra: Any?
             get() = activeCallback?.let { callbackExtras[it] }
             set(value) {
-                // The compat wrappers expose extra only while a callback is
-                // executing. Match that behavior outside a callback with a
-                // harmless null read/no-op write.
                 activeCallback?.let { callbackExtras[it] = value }
             }
+
         internal var earlyReturn = false
 
         internal fun <T> withCallback(callback: PrioritizedCallback, block: () -> T): T {
@@ -110,7 +92,6 @@ internal object ArtHookBridgeRuntime {
             callbackExtras.clear()
         }
 
-        /** State XposedBridge restores when one callback throws. */
         internal data class State(
             val result: Any?,
             val throwable: Throwable?,
@@ -127,11 +108,6 @@ internal object ArtHookBridgeRuntime {
             earlyReturn = state.earlyReturn
         }
 
-        /**
-         * XposedBridge treats an exception thrown by beforeHookedMethod as a callback
-         * failure, not as a requested replacement result.  Clear the callback's
-         * unfinished result/throwable and allow the original method to proceed.
-         */
         internal fun resetAfterBeforeFailure() {
             resultValue = null
             throwableValue = null
@@ -140,16 +116,11 @@ internal object ArtHookBridgeRuntime {
         }
     }
 
-    // ── State ─────────────────────────────────────────────────────────────────
-
     private val hooks: ConcurrentHashMap<Long, HookEntry> = ConcurrentHashMap()
     private val memberToHookId: ConcurrentHashMap<Member, Long> = ConcurrentHashMap()
     private val hookIdSeq: AtomicLong = AtomicLong(0L)
 
-    /** Serializes member registration with native ArtMethod replacement. */
     internal val hookLock = Any()
-
-    // ── Registration ──────────────────────────────────────────────────────────
 
     fun register(member: Member, backup: Method, dexFile: DexFile): Long {
         val id = hookIdSeq.incrementAndGet()
@@ -163,12 +134,6 @@ internal object ArtHookBridgeRuntime {
         memberToHookId.remove(entry.member)
     }
 
-    /**
-     * Remove a successfully unhooked member from the active index while keeping
-     * its dispatch state alive. A thread may already have branched into the old
-     * native trampoline before unhook suspended ART; that invocation must still
-     * be able to resolve its backup after the target ArtMethod is restored.
-     */
     fun retire(hookId: Long) {
         val entry = hooks[hookId] ?: return
         memberToHookId.remove(entry.member, hookId)
@@ -190,7 +155,6 @@ internal object ArtHookBridgeRuntime {
     fun removeCallback(hookId: Long, registration: PrioritizedCallback): Boolean =
         hooks[hookId]?.callbacks?.remove(registration) == true
 
-    /** Restore a registration after a final native unhook attempt fails. */
     fun restoreCallback(hookId: Long, registration: PrioritizedCallback): Boolean {
         val entry = hooks[hookId] ?: return false
         insertCallback(entry.callbacks, registration)
@@ -201,9 +165,6 @@ internal object ArtHookBridgeRuntime {
         list: CopyOnWriteArrayList<PrioritizedCallback>,
         callback: PrioritizedCallback,
     ) {
-        // CopyOnWriteArrayList.add(index, value) publishes one complete new
-        // backing array. Do not rebuild through clear()+addAll(): readers are
-        // intentionally lock-free and could otherwise observe an empty list.
         synchronized(list) {
             val idx = list.indexOfFirst { it.priority < callback.priority }
             if (idx == -1) {
@@ -220,15 +181,6 @@ internal object ArtHookBridgeRuntime {
 
     fun hookedMembers(): Set<Member> = memberToHookId.keys.toSet()
 
-    // ── Dispatch (called from DexMaker bridge) ────────────────────────────────
-
-    /**
-     * Called by the generated bridge method.
-     * @param hookId   the hook registration id
-     * @param thisObj  the receiver (null for static methods)
-     * @param args     the invocation arguments (may be mutated by callbacks)
-     * @return the final result (from callback or from calling backup)
-     */
     @Keep
     @JvmStatic
     fun dispatch(hookId: Long, thisObj: Any?, args: Array<Any?>): Any? {
@@ -236,7 +188,6 @@ internal object ArtHookBridgeRuntime {
             ?: throw IllegalStateException("$TAG: no entry for hookId=$hookId")
         val param = MutableHookParam(entry.member, thisObj, args)
 
-        // ── before callbacks ──────────────────────────────────────────────────
         val snapshot = entry.callbacks.toList()
         var beforeCount = 0
         for (pc in snapshot) {
@@ -244,23 +195,16 @@ internal object ArtHookBridgeRuntime {
             try {
                 param.withCallback(pc) { pc.callback.beforeHookedMember(param) }
             } catch (t: Throwable) {
-                // Match XposedBridge: log and swallow callback failures.  A hook
-                // callback must use param.throwable when it intentionally wants
-                // the host invocation to fail.
                 Log.e(TAG, "before callback failed for ${entry.member}", t)
                 param.resetAfterBeforeFailure()
             }
             beforeCount++
         }
 
-        // ── call original (via backup) ────────────────────────────────────────
         if (!param.earlyReturn) {
             try {
                 val backup = entry.backupMethod
                 backup.isAccessible = true
-                // IMemberHookParam.args aliases the bridge array. Passing it
-                // explicitly documents that before callbacks can mutate the
-                // arguments observed by the original implementation.
                 val invocationArgs = param.args
                 val result = when (entry.member) {
                     is Constructor<*> -> {
@@ -282,15 +226,12 @@ internal object ArtHookBridgeRuntime {
             }
         }
 
-        // ── after callbacks ───────────────────────────────────────────────────
         for (index in beforeCount - 1 downTo 0) {
             val pc = snapshot[index]
             val beforeAfter = param.snapshot()
             try {
                 param.withCallback(pc) { pc.callback.afterHookedMember(param) }
             } catch (t: Throwable) {
-                // Xposed restores the value visible on entry to this callback,
-                // then continues with the remaining after callbacks.
                 Log.e(TAG, "after callback failed for ${entry.member}", t)
                 param.restore(beforeAfter)
             }
@@ -303,13 +244,11 @@ internal object ArtHookBridgeRuntime {
         return finalResult
     }
 
-    // ── Invoke original (from IHookBridge.invokeOriginalMethod) ──────────────
-
     fun invokeOriginal(member: Member, thisObj: Any?, args: Array<Any?>): Any? {
         val id = memberToHookId[member]
         val backup: Method = (if (id != null) hooks[id]?.backupMethod else null)
             ?: throw IllegalArgumentException(
-                "$TAG: member is not hooked: $member"
+                "$TAG: member is not hooked: $member",
             )
         backup.isAccessible = true
         return try {
