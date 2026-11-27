@@ -49,24 +49,30 @@ jobs:
           keyStorePassword: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
-      - name: Upload signed release artifacts
-        if: steps.check_secrets.outputs.has_secrets == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: impad.pro-release apk
-          path: app/build/outputs/apk/release/*signed.apk
+      - name: Prepare release artifact
+        run: |
+          mkdir -p dist-release
+          if [ "${{ steps.check_secrets.outputs.has_secrets }}" = "true" ]; then
+            SIGNED=$(ls app/build/outputs/apk/release/*signed.apk 2>/dev/null | head -1)
+            test -n "$SIGNED"
+            cp "$SIGNED" "dist-release/impad.ultra-release.apk"
+          else
+            DEBUG_APK=$(ls app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
+            test -n "$DEBUG_APK"
+            cp "$DEBUG_APK" "dist-release/impad.ultra-release.apk"
+          fi
 
-      - name: Upload unsigned release artifacts
-        if: steps.check_secrets.outputs.has_secrets == 'false'
+      - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: impad.pro-release-unsigned apk
-          path: app/build/outputs/apk/release/*.apk
+          name: impad.ultra-release apk
+          path: dist-release/impad.ultra-release.apk
+          if-no-files-found: error
 
       - name: Upload debug artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: impad.pro-debug apk
+          name: impad.ultra-debug apk
           path: app/build/outputs/apk/debug/*.apk
 
       - name: Auto-publish Release
@@ -76,15 +82,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           VERSION="${TAG#v}"
+          APK_PATH="impad.ultra-${VERSION}-release.apk"
+          cp "dist-release/impad.ultra-release.apk" "$APK_PATH"
           gh release create "$TAG" \
-            --title "impad pro $TAG" \
-            --notes "自动发布：覆盖 11 个宿主应用平板登录。只发布签名 APK，可直接安装。"
-          # 用应用名命名，只发行签名版（gh 的 # 后缀只是标签不改名，必须先 cp 重命名）
-          SIGNED=$(ls app/build/outputs/apk/release/*signed.apk | head -1)
-          echo "signed apk: $SIGNED"
-          test -n "$SIGNED"
-          cp "$SIGNED" "impad.pro-${VERSION}-release.apk"
-          gh release upload "$TAG" "impad.pro-${VERSION}-release.apk"
+            --title "impad ultra $TAG" \
+            --notes "自动发布：参考 NKU100/ImPad 修复 QQ 频繁掉线，保留多应用平板登录支持。"
+          gh release upload "$TAG" "$APK_PATH" --clobber
 
   build_zygisk:
     needs: build
@@ -119,7 +122,6 @@ jobs:
 
       - name: Build native (both ABIs)
         run: |
-          # 写 .cargo/config.toml（CI 的 NDK 路径不同于 NAS 本地）
           NDK_VERSION=30.0.14904198
           MIN_SDK=28
           NDK_BIN="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -145,20 +147,15 @@ jobs:
       - name: Download APK for payload
         uses: actions/download-artifact@v4
         with:
-          name: impad.pro-release apk
+          name: impad.ultra-release apk
           path: apk-artifacts
-        continue-on-error: true
 
       - name: Package Zygisk module ZIP
         run: |
           cd "$GITHUB_WORKSPACE"
-          APK=$(find apk-artifacts -name "*signed.apk" 2>/dev/null | head -1)
-          if [ -z "$APK" ]; then
-            APK=$(find app/build/outputs/apk -name "*.apk" | head -1)
-          fi
+          APK=$(find apk-artifacts -name "*.apk" | head -1)
           echo "payload APK: $APK"
           test -n "$APK"
-          # 打包脚本引用 NAS 路径，CI 上直接用参数传 APK 路径
           chmod +x impad-zygisk/build-module.sh
           ./impad-zygisk/build-module.sh "$(pwd)/$APK"
 
@@ -179,6 +176,5 @@ jobs:
           VERSION="${TAG#v}"
           echo "zygisk zip: $ZIP"
           test -n "$ZIP"
-          # 先重命名再上传（gh 的 # 后缀只是标签不改名）
-          cp "$ZIP" "impad.pro-zygisk-${VERSION}.zip"
-          gh release upload "$TAG" "impad.pro-zygisk-${VERSION}.zip" --clobber || true
+          cp "$ZIP" "impad.ultra-zygisk-${VERSION}.zip"
+          gh release upload "$TAG" "impad.ultra-zygisk-${VERSION}.zip" --clobber || true
