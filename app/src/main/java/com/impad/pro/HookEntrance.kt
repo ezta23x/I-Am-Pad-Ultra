@@ -14,7 +14,10 @@ import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.wrap.DexMethod
 import java.io.File
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlin.coroutines.Continuation
 
 class HookEntrance : XposedModule() {
@@ -28,9 +31,13 @@ class HookEntrance : XposedModule() {
         private const val QQ_PANDORA_CACHE_PATH = "files/mmkv/Pandora"
         private const val QQ_PANDORA_CRC_PATH = "files/mmkv/Pandora.crc"
         private const val QQ_PAD_UTIL_CLASS = "com.tencent.common.config.PadUtil"
+        private const val QQ_QFIX_PROXY_CLASS = "com.tencent.common.app.QFixApplicationImplProxy"
     }
 
     private var methodCache: DexMethodCache? = null
+    private val hookedQQLoaders = Collections.synchronizedSet(
+        Collections.newSetFromMap(IdentityHashMap<ClassLoader, Boolean>())
+    )
 
     @Suppress("SpellCheckingInspection")
     private val customWeWorkPackages = setOf(
@@ -48,11 +55,11 @@ class HookEntrance : XposedModule() {
     private val packageRoutes = listOf(
         PackageRoute(
             match = { it.packageName.contains("com.tencent.mobileqq") },
-            handle = { processQQ() }
+            handle = { processQQStable(it) }
         ),
         PackageRoute(
             match = { it.packageName == "com.tencent.tim" },
-            handle = { processQQ() }
+            handle = { processTim() }
         ),
         PackageRoute(
             match = { it.packageName.contains("com.tencent.mm") },
@@ -84,7 +91,90 @@ class HookEntrance : XposedModule() {
         packageRoutes.firstOrNull { it.match(param) }?.handle?.invoke(param)
     }
 
-    private fun processQQ() {
+    /**
+     * 100% 对齐 ImPad 1.1.3 源码的 QQ 实现：
+     * 1. 仅在 com.tencent.mobileqq:MSF 进程生效，不修改机型/系统属性。
+     * 2. 拦截 QFixApplicationImplProxy.attachBaseContext(Context) 获取真实业务 ClassLoader。
+     * 3. 通过字符串锚点 ("PadUtil", "context is null") 精准定位静态 Context -> Enum(TABLET) 方法并 Hook 返回 TABLET。
+     */
+    private fun processQQStable(param: XposedModuleInterface.PackageReadyParam) {
+        val currentProcess = runCatching { Application.getProcessName() }.getOrNull()
+        if (currentProcess != "${param.packageName}:MSF") {
+            return
+        }
+
+        val qfixClass = QQ_QFIX_PROXY_CLASS.toClassOrNull(param.classLoader)
+        val attachMethod = runCatching {
+            qfixClass?.getDeclaredMethod("attachBaseContext", Context::class.java)
+        }.getOrNull()
+
+        if (attachMethod != null) {
+            hook(attachMethod).intercept { chain ->
+                val result = chain.proceed()
+                val context = chain.args.firstOrNull() as? Context
+                val realLoader = context?.classLoader
+                    ?: chain.thisObject?.javaClass?.classLoader
+                if (realLoader != null) {
+                    installQQTabletEnumHook(realLoader)
+                }
+                result
+            }
+            log(Log.INFO, TAG, "QQ(:MSF) QFix attachBaseContext hooked")
+            return
+        }
+
+        // 兜底：若无 QFix 代理类则直接安装
+        installQQTabletEnumHook(param.classLoader)
+    }
+
+    private fun installQQTabletEnumHook(classLoader: ClassLoader) {
+        if (!hookedQQLoaders.add(classLoader)) return
+
+        runCatching {
+            System.loadLibrary("dexkit")
+            DexKitBridge.create(classLoader, true).use { bridge ->
+                val candidates = bridge.findMethod {
+                    matcher {
+                        modifiers(Modifier.STATIC)
+                        paramCount(1)
+                        paramTypes(Context::class.java)
+                        usingStrings("PadUtil", "context is null")
+                    }
+                }
+
+                for (methodData in candidates) {
+                    val method = runCatching { methodData.getMethodInstance(classLoader) }.getOrNull()
+                        ?: continue
+                    if (tryHookTabletEnumMethod(method)) {
+                        return
+                    }
+                }
+            }
+            log(Log.WARN, TAG, "QQ(:MSF) tablet enum getter not found")
+        }.onFailure {
+            hookedQQLoaders.remove(classLoader)
+            log(Log.ERROR, TAG, "QQ(:MSF) tablet enum hook failed: ${it.stackTraceToString()}")
+        }
+    }
+
+    private fun tryHookTabletEnumMethod(method: Method): Boolean {
+        val returnType = method.returnType
+        if (!returnType.isEnum) return false
+
+        val tabletEnum = returnType.enumConstants?.singleOrNull {
+            (it as? Enum<*>)?.name == "TABLET"
+        } ?: return false
+
+        method.isAccessible = true
+        hookToReturn(method, tabletEnum)
+        log(Log.INFO, TAG, "QQ(:MSF) hooked ${method.declaringClass.name}.${method.name} -> TABLET")
+        return true
+    }
+
+    /**
+     * TIM 保留原有的平板伪装逻辑
+     */
+    private fun processTim() {
         simulateTabletModel("Xiaomi", QQ_TARGET_MODEL)
         simulateTabletProperties()
         Application::class.java.resolve().firstMethod {
@@ -97,22 +187,11 @@ class HookEntrance : XposedModule() {
                 chain.proceed()
             }
         }
-        // QQ9+ 平板判定改为直接命中宿主 PadUtil 的 boolean 判定方法返回 true，
-        // 不再只依赖模拟 ro.build.characteristics（QQ 已不再信任该属性）。
         afterApplicationAttach { context ->
             hookQQPadAsTablet(context.classLoader)
         }
     }
 
-    /**
-     * Directly hook QQ's Pad/tablet decision methods to return true.
-     *
-     * QQ 9 已不再依据 ro.build.characteristics 判平板（沿用多年的 simulateTabletProperties
-     * 模拟属性方案失效），判定收敛到宿主公共类 com.tencent.common.config.PadUtil 及其
-     * Pad 判定的 boolean 方法上。这里用 KavaRef 直接解析该宿主类，把其中"返回 boolean
-     * 且方法名含 Pad 语义"的判定方法全部 hook 成返回 true，让 QQ 直接认出平板。
-     * 每类匹配独立 runCatching 隔离 + 记录命中数，不命中也不会拖垮其它 hook。
-     */
     private fun hookQQPadAsTablet(classLoader: ClassLoader) {
         runCatching {
             val clazz = Class.forName(QQ_PAD_UTIL_CLASS, false, classLoader)
@@ -123,13 +202,13 @@ class HookEntrance : XposedModule() {
                 m
             }
             if (padMethods.isEmpty()) {
-                log(Log.INFO, TAG, "QQ PadUtil has no boolean 'pad' methods")
+                log(Log.INFO, TAG, "TIM PadUtil has no boolean 'pad' methods")
                 return
             }
             hookAllToReturn(padMethods, true)
-            log(Log.INFO, TAG, "QQ PadUtil hooked ${padMethods.size} methods to return true")
+            log(Log.INFO, TAG, "TIM PadUtil hooked ${padMethods.size} methods to return true")
         }.onFailure {
-            log(Log.ERROR, TAG, "QQ PadUtil hook failed: ${it.stackTraceToString()}")
+            log(Log.ERROR, TAG, "TIM PadUtil hook failed: ${it.stackTraceToString()}")
         }
     }
 
@@ -153,10 +232,6 @@ class HookEntrance : XposedModule() {
             }.single().toDexMethod()
         }
 
-        // 微信 8.0.78 起把折叠屏品牌判定拆成了多个方法，三个字符串不再聚在同一个方法里，
-        // 原查询会返回空 → single() 抛异常被外层吞掉 → hook 静默不生效。
-        // 兜底：按「调用了含 royole / ro.os_foldable_screen_support 字符串的方法」反查聚合方法。
-        // cacheKey 换成 _v2：旧缓存指向的是旧版微信的方法签名，必须重查才能走到新逻辑。
         hookDexMethodToReturn("isFoldableDevice_method_v2", context, true) {
             findMethod {
                 searchPackages("com.tencent.mm.ui")
@@ -228,11 +303,6 @@ class HookEntrance : XposedModule() {
     }
 
     private fun processPdd() = afterApplicationAttach { context ->
-        // 拼多多平板判定方法：public static boolean(Context)，内部精确引用
-        // "ro.build.characteristics" 与 "tablet" 字符串（对齐 TabletHook PddHook 原版
-        // usingEqStrings 精确匹配——Contains 模糊会匹配到大量含 tablet 子串的方法
-        // 导致 .single() 抛异常连坐整个 processPdd）
-        // 独立 runCatching：判定失败不拖累后面的诊断 hook
         runCatching {
             hookDexMethodToReturn("pdd_padDecision_method_v2", context, true) {
                 val matches = findMethod {
@@ -253,7 +323,6 @@ class HookEntrance : XposedModule() {
             log(Log.WARN, TAG, "PDD 平板判定 hook 安装失败(忽略): ${it.message}")
         }
 
-        // TabletHook 移植：拼多多登录诊断（登录请求/换票/凭证/token 失效事件）
         hookPddLoginRequest(context.classLoader)
         hookPddTicketExchange(context.classLoader)
         hookPddCredentialWrite(context.classLoader)
@@ -262,10 +331,6 @@ class HookEntrance : XposedModule() {
 
     private fun processXhs(classLoader: ClassLoader) {
         runCatching {
-            // XHS decides the device type via the server-side classification: the
-            // accurate model is sent to /api/sns/v1/system/device_type and the reply
-            // is cached in key_device_type_from_cloud. Spoof the model sent in the
-            // request and pin the local device type to "pad".
             "com.xingin.adaptation.device.DeviceInfoContainer".toClass(classLoader).resolve().run {
                 val deviceTypeMethods = method { name("getDeviceType") }.map { it.self }
                 val savedDeviceTypeMethods = method { name("getSavedDeviceType") }.map { it.self }
@@ -312,7 +377,7 @@ class HookEntrance : XposedModule() {
         val storedMode = prefs.getString("model", QQ_TARGET_MODEL)
         if (storedMode == QQ_TARGET_MODEL) return
 
-        log(Log.INFO, TAG, "QQ stored model not match, clear cache")
+        log(Log.INFO, TAG, "TIM stored model not match, clear cache")
         val appDataDir = context.applicationInfo.dataDir
         File(appDataDir, QQ_PANDORA_CACHE_PATH).deleteRecursively()
         File(appDataDir, QQ_PANDORA_CRC_PATH).deleteRecursively()
