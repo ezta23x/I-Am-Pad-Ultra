@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="module_desc">在手机上实现平板登录</string>
+    <string name="module_desc">多应用平板登录与 QQ 防掉线优化</string>
 </resources>
