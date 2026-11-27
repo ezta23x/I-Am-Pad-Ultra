@@ -1,88 +1,38 @@
-# impad pro
+# I-Am-Pad Ultra
 
-> 在手机上实现平板登录的 Xposed 模块。基于 [I-Am-Pad](https://github.com/Houvven/I-Am-Pad)（libxposed API）二次开发，将手机伪装成平板设备，绕过「仅限平板端登录」的限制。
+在手机上实现平板登录的 Xposed / LSPosed 模块（支持多应用平板模式/多端登录）。
 
-利用 Xposed / LSPosed 框架或 Magisk / KernelSU 的 Zygisk 注入，把手机伪装成平板设备，支持多种常见应用的平板模式登录。
+本项目基于 [SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad)（原上游为 [Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad)）二次开发[span_4](start_span)[span_4](end_span)，并参考 [NKU100/ImPad](https://github.com/NKU100/ImPad)（1.1.3）的实现思路修复了 **QQ 频繁风控掉线** 的问题[span_5](start_span)[span_5](end_span)[span_6](start_span)[span_6](end_span)。
 
-## 双模式
+## ✨ 核心改进与亮点
 
-| 模式 | 产物 | 环境要求 | 说明 |
-|---|---|---|---|
-| **LSPosed 模式** | `impad.pro-<version>-release.apk` | 已 root，安装 LSPosed 框架 | 在作用域内勾选目标应用 |
-| **Zygisk 模式** | `impad.pro-zygisk-<version>.zip` | Magisk（启用 Zygisk）/ KernelSU | 免 LSPosed 框架，native 全量注入，刷入即对所有 11 个宿主生效 |
+- **修复 QQ 频繁掉线（参考 NKU100/ImPad 1.1.3）**：移除此前对 QQ 强行修改机型/系统属性、清理缓存杀进程及粗暴拦截 `PadUtil` 的方案[span_7](start_span)[span_7](end_span)[span_8](start_span)[span_8](end_span)；改为仅针对 `com.tencent.mobileqq:MSF` 进程，在 `QFixApplicationImplProxy.attachBaseContext` 获取真实业务 `ClassLoader` 后，定位返回 `TABLET` 枚举的静态方法并锁定返回值[span_9](start_span)[span_9](end_span)[span_10](start_span)[span_10](end_span)[span_11](start_span)[span_11](end_span)[span_12](start_span)[span_12](end_span)。
+- **保留多应用支持**：延续 `SymonChu/I-Am-Pad` 的多宿主适配，支持微信、QQ、TIM、企业微信、钉钉、小红书、拼多多及部分定制企微客户端[span_13](start_span)[span_13](end_span)。
 
-## 模块仓库（推荐）
+## 📱 支持应用
 
-已上架 LSPosed 官方模块仓库：在 LSPosed 管理器的「模块仓库」里搜索 **impad pro** 即可直接安装与更新（[网页版](https://modules.lsposed.org/module/io.github.symonchu.impadpro)）。该渠道只提供 LSPosed 模式的签名 APK；Zygisk 模块 ZIP 请到 [Releases](https://github.com/SymonChu/I-Am-Pad/releases) 下载。
+- **QQ**（`com.tencent.mobileqq`）：仅 `:MSF` 进程注入并锁定 `TABLET` 枚举，降低风控掉线概率[span_14](start_span)[span_14](end_span)[span_15](start_span)[span_15](end_span)[span_16](start_span)[span_16](end_span)
+- **TIM**（`com.tencent.tim`）[span_17](start_span)[span_17](end_span)
+- **微信**（`com.tencent.mm`）[span_18](start_span)[span_18](end_span)
+- **企业微信**（`com.tencent.wework`）[span_19](start_span)[span_19](end_span)
+- **钉钉**（`com.alibaba.android.rimet`）[span_20](start_span)[span_20](end_span)
+- **小红书**（`com.xingin.xhs`）[span_21](start_span)[span_21](end_span)
+- **拼多多**（`com.xunmeng.pinduoduo`）[span_22](start_span)[span_22](end_span)
+- **部分定制企微客户端**（国航之翼、粤政易、中电建、中建）[span_23](start_span)[span_23](end_span)
 
-> 应用包名为 `io.github.symonchu.impadpro`（LSPosed 模块仓库要求包名以 `io.github.<用户名>.` 开头或自有域名验证）。早期 `com.impad.pro` 的安装包无法覆盖升级，需先卸载旧版。
+## 📦 安装与使用
 
-## 支持应用（11 个）
+1. 确保手机已 Root 并安装 **LSPosed** 框架。
+2. 在本仓库 [Releases](../../releases) 页面下载最新版本的 `.apk` 安装包并安装。
+3. 打开 **LSPosed 管理器** → 进入 **模块** → 启用本模块。
+4. 勾选需要开启平板模式的应用作用域，**强行停止**对应应用后重新打开即可生效。
 
-| 应用 | 包名 | 实现方式 |
-|---|---|---|
-| 微信 | `com.tencent.mm` | hook `CgiCheckLoginAsPad` + `isFoldableDevice` |
-| QQ | `com.tencent.mobileqq` | 改 `Build.MODEL` + `ro.build.characteristics` 平板属性 |
-| TIM | `com.tencent.tim` | 复用 QQ 同款平板伪装 |
-| 企业微信 | `com.tencent.wework` | hook `isAndroidPad*` 返回平板 |
-| 钉钉 | `com.alibaba.android.rimet` | hook `isMultipleLoginFoldable` |
-| 小红书 | `com.xingin.xhs` | `getDeviceType=pad` + 精确型号 |
-| 拼多多 | `com.xunmeng.pinduoduo` | hook 平板判定方法（移植 TabletHook PddHook）|
-| 国航之翼 | `com.airchina.wecompro` | 企微定制 `WwUtil.isPadJudge` |
-| 粤政易 | `com.zwfw.YueZhengYi` | 企微定制 `WwUtil.isPadJudge` |
-| 中电建 | `cn.powerchina.pact` | 企微定制 `WwUtil.isPadJudge` |
-| 中建 | `com.cscec.portal` | 企微定制 `WwUtil.isPadJudge` |
+> ⚠️ 注意：请勿与其他同类平板模式模块同时勾选同一应用，以免发生 Hook 冲突。
 
-> 拼多多的平板判定与登录诊断钩子移植自 [TabletHook](https://github.com/roro2239/TabletHook)（见致谢）；微信 / QQ 保留 impad 上游的稳定实现。
+## 🙏 致谢与声明
 
-## 安装使用
+- 感谢 **[SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad)** 提供的项目底座与多应用适配支持[span_24](start_span)[span_24](end_span)[span_25](start_span)[span_25](end_span)。
+- 感谢 **[Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad)** 提供的早期核心架构[span_26](start_span)[span_26](end_span)。
+- 感谢 **[NKU100/ImPad](https://github.com/NKU100/ImPad)** 在 QQ 进程隔离与设备枚举判定上的思路参考[span_27](start_span)[span_27](end_span)[span_28](start_span)[span_28](end_span)[span_29](start_span)[span_29](end_span)[span_30](start_span)[span_30](end_span)[span_31](start_span)[span_31](end_span)。
 
-### LSPosed 模式
-1. 手机已 root 并安装 LSPosed 框架
-2. 安装签名 APK，在 LSPosed 中启用本模块
-3. 勾选需要模拟的应用作用域
-4. 重启对应应用生效
-
-### Zygisk 模式
-1. 已安装 Magisk（**设置中启用 Zygisk**）或 KernelSU
-2. 刷入 `impad.pro-zygisk-<version>.zip`
-3. 重启后对所有 11 个宿主生效（native 全量注入，作用域由模块内置白名单把关）
-
-## 构建
-
-```bash
-# LSPosed APK
-./gradlew :app:assembleRelease
-
-# Zygisk 模块 ZIP
-cd impad-zygisk && ./build-module.sh <signed.apk路径>
-```
-
-也可直接在 GitHub Actions 中构建（tag 触发自动发布 Release）。
-
-## 发布
-
-打 tag 推送即可触发 CI 自动构建并发布：
-
-```bash
-git tag v1.0.3 && git push origin v1.0.3
-```
-
-CI 全绿后自动创建 Release，只上传**签名 APK**（`impad.pro-<version>-release.apk`，可直接安装）与 Zygisk 模块 ZIP。
-
-## 说明
-
-- 模块基于 libxposed API，各应用的平板实现会随应用版本更新而变化
-- 本项目仅供学习交流，请遵守相关应用的用户协议
-- 若某应用版本更新导致失效，欢迎提交 issue 或 PR
-
-## 致谢
-
-本项目离不开以下两个开源项目的启发与代码，在此致以诚挚感谢：
-
-- **[I-Am-Pad](https://github.com/Houvven/I-Am-Pad)**（原 `com.houvven.impad`）— 本项目基于其平板登录伪装核心 fork 开发，微信/QQ/钉钉/企业微信/小红书等宿主实现均源自上游
-- **[TabletHook](https://github.com/roro2239/TabletHook)** — 拼多多的平板判定与诊断钩子移植自该项目
-
-## License
-
-本项目采用 [GPL-3.0](LICENSE)。请在遵守许可协议的前提下使用与分发。
+本项目采用 **GPL-3.0** 开源协议，仅供学习与技术交流使用，请遵守相关软件的用户协议。
