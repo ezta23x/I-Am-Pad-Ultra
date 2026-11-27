@@ -17,7 +17,6 @@ internal class DingTalkHooker : AppHooker {
 
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.DingTalk"
-        private val IGNORED_SUBPROCESSES = setOf("channel", "tools", "push", "PushService", "ipc", "dex2oat")
     }
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
@@ -29,11 +28,6 @@ internal class DingTalkHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
-        val subProcess = processName?.substringAfter(':', "") ?: ""
-        if (subProcess in IGNORED_SUBPROCESSES) {
-            return
-        }
-
         module.afterApplicationAttach(param.classLoader, TAG) { context ->
             val cache = DexMethodCache(module, context)
             module.hookDexMethodToReturn(

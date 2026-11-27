@@ -11,7 +11,7 @@ android {
         minSdk = 27
         targetSdk = 36
         versionCode = 18
-        versionName = "1.1.0"
+        versionName = "1.3.0"
     }
 
     val releaseStorePath = System.getenv("ANDROID_KEYSTORE_FILE")

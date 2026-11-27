@@ -27,7 +27,7 @@ internal class WeChatHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
-        if (processName != null && processName != param.packageName) {
+        if (processName != null && processName.contains(':')) {
             return
         }
         module.afterApplicationAttach(param.classLoader, TAG) { context ->

@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
-import io.github.ezta23x.impadultra.core.DeviceSpoofer
 import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hookDexMethodToReturn
@@ -28,11 +27,7 @@ internal class PddHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
-        // Keep ro.build.characteristics consistent across main and :titan processes
-        // without touching Build.MODEL or loading libdexkit.so.
-        DeviceSpoofer.simulateTabletProperties(module)
-
-        if (processName != null && processName != param.packageName) {
+        if (processName != null && processName.contains(':')) {
             return
         }
 

@@ -13,5 +13,4 @@ impad-zygisk/native/target/
 impad-zygisk/release/
 impad-zygisk/output/
 dist-release/
-impad-zygisk/native/.cargo/
 

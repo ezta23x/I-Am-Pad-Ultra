@@ -19,7 +19,6 @@ internal class XhsHooker : AppHooker {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.XHS"
         private const val TARGET_MODEL = DeviceSpoofer.DEFAULT_TABLET_MODEL
         private const val DEVICE_INFO_CONTAINER = "com.xingin.adaptation.device.DeviceInfoContainer"
-        private val IGNORED_SUBPROCESSES = setOf("push", "pushservice", "ipc", "dex2oat")
     }
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
@@ -30,11 +29,6 @@ internal class XhsHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
-        val subProcess = processName?.substringAfter(':', "") ?: ""
-        if (subProcess in IGNORED_SUBPROCESSES) {
-            return
-        }
-
         if (DEVICE_INFO_CONTAINER.toClassOrNull(param.classLoader) != null) {
             installHooks(module, param.classLoader)
             return

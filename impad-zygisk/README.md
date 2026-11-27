@@ -17,9 +17,9 @@ cargo build --release --target aarch64-linux-android
 cargo build --release --target armv7-linux-androideabi
 
 # 2. 打包模块 ZIP（payload 用 assemble 出的已签名 APK）
-cd ..
-./impad-zygisk/build-module.sh /path/to/ImPad-Ultra-release.apk
-# 产出 release/ImPad-Ultra-v<ver>-zygisk.zip，直接刷入 Magisk/KernelSU
+cd ../..
+./impad-zygisk/build-module.sh /path/to/app-release.apk
+# 产出 impad-zygisk/release/ImPad-Ultra-v<ver>-zygisk.zip，直接刷入 Magisk/KernelSU
 ```
 
 ## 安装
