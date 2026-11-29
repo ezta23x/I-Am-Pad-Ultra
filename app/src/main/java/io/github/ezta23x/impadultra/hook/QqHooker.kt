@@ -1,12 +1,15 @@
 package io.github.ezta23x.impadultra.hook
 
+import android.content.ContentResolver
 import android.content.Context
 import android.util.Log
 import com.highcapable.kavaref.extension.toClassOrNull
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
+import io.github.ezta23x.impadultra.core.DeviceSpoofer
 import io.github.ezta23x.impadultra.core.DexKitLoader
 import io.github.ezta23x.impadultra.core.DexMethodCache
+import io.github.ezta23x.impadultra.core.NativePropSpoofer
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hookToReturn
 import io.github.libxposed.api.XposedInterface
@@ -22,10 +25,14 @@ import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * QQ adapter aligned with NKU100/ImPad (v1.1.3):
- * 1. Scoped strictly to `<packageName>:MSF` with zero Build/SystemProperties spoofing.
- * 2. Bridges `QFixApplicationImplProxy.attachBaseContext(Context)` to obtain the real runtime ClassLoader.
- * 3. Caches and hooks the unique static `Context -> Enum(TABLET)` getter anchored by `"PadUtil"` and `"context is null"`.
+ * QQ adapter with coherent multi-process & multi-channel Xiaomi Pad 8 identity:
+ * 1. Runs across all non-isolated `com.tencent.mobileqq` processes so main, `:MSF`, and
+ *    security sub-processes observe identical device metadata.
+ * 2. Spoofs Java (`Build`, `Build.getString`, `SystemProperties`, `Settings`), Native C
+ *    (`__system_property_*` PLT/GOT for `libfekit.so`/`libqimei.so`/`libturing*.so`/`libkernel.so`),
+ *    and Pandora (`DeviceInfoMonitor`) caches.
+ * 3. Bridges `QFixApplicationImplProxy.attachBaseContext` (with `afterApplicationAttach` fallback)
+ *    to hook the cached `PadUtil` `Context -> Enum(TABLET)` getter.
  */
 internal class QqHooker : AppHooker {
 
@@ -35,7 +42,10 @@ internal class QqHooker : AppHooker {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.QQ"
         private const val CACHE_KEY = "m_q1"
         private const val QFIX_PROXY_CLASS = "com.tencent.common.app.QFixApplicationImplProxy"
-        private const val PAD_UTIL_CLASS = "com.tencent.common.config.PadUtil"
+        private const val PAD_UTIL_CLASS = "com.tencent.common.config.pad.PadUtil"
+        private const val LEGACY_PAD_UTIL_CLASS = "com.tencent.common.config.PadUtil"
+        private const val PANDORA_MONITOR_CLASS =
+            "com.tencent.qmethod.pandoraex.monitor.DeviceInfoMonitor"
 
         internal fun resolveTabletEnumConstant(method: Method): Any? {
             if (!Modifier.isStatic(method.modifiers)) return null
@@ -51,6 +61,9 @@ internal class QqHooker : AppHooker {
     private val hookedLoaders = Collections.synchronizedSet(
         Collections.newSetFromMap(IdentityHashMap<ClassLoader, Boolean>()),
     )
+    private val pandoraHookedLoaders = Collections.synchronizedSet(
+        Collections.newSetFromMap(IdentityHashMap<ClassLoader, Boolean>()),
+    )
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
         param.packageName.contains("com.tencent.mobileqq")
@@ -60,9 +73,10 @@ internal class QqHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
-        if (processName != "${param.packageName}:MSF") {
-            return
-        }
+        val profile = DeviceSpoofer.TabletProfile.XIAOMI_PAD_8
+        val dataDir = runCatching { param.applicationInfo.dataDir }.getOrNull()
+        DeviceSpoofer.installFullProfile(module, profile)
+        NativePropSpoofer.install(module, dataDir, profile)
 
         val qfixClass = QFIX_PROXY_CLASS.toClassOrNull(param.classLoader)
         val attachMethod = findAttachBaseContextMethod(qfixClass)
@@ -78,20 +92,99 @@ internal class QqHooker : AppHooker {
                         val realLoader = context?.classLoader
                             ?: chain.thisObject?.javaClass?.classLoader
                         if (realLoader != null) {
-                            installTabletEnumHook(module, context, realLoader)
+                            onRuntimeClassLoaderReady(module, context, realLoader, profile)
                         } else {
-                            module.log(Log.WARN, TAG, "QQ(:MSF) attachBaseContext completed without ClassLoader")
+                            module.log(Log.WARN, TAG, "QQ attachBaseContext completed without ClassLoader")
                         }
                     }
                     result
                 }
-            module.log(Log.INFO, TAG, "QQ(:MSF) QFix attachBaseContext hooked")
+            module.log(Log.INFO, TAG, "QQ QFix attachBaseContext hooked (${processName ?: "unknown"})")
             return
         }
 
-        module.log(Log.WARN, TAG, "QQ(:MSF) QFix proxy absent, falling back to afterApplicationAttach")
         module.afterApplicationAttach(param.classLoader, TAG) { context ->
-            installTabletEnumHook(module, context, context.classLoader ?: param.classLoader)
+            onRuntimeClassLoaderReady(
+                module,
+                context,
+                context.classLoader ?: param.classLoader,
+                profile,
+            )
+        }
+    }
+
+    private fun onRuntimeClassLoaderReady(
+        module: XposedModule,
+        context: Context?,
+        classLoader: ClassLoader,
+        profile: DeviceSpoofer.TabletProfile,
+    ) {
+        NativePropSpoofer.refresh()
+        installPandoraHooks(module, classLoader, profile)
+        installTabletEnumHook(module, context, classLoader)
+    }
+
+    private fun installPandoraHooks(
+        module: XposedModule,
+        classLoader: ClassLoader,
+        profile: DeviceSpoofer.TabletProfile,
+    ) {
+        if (!pandoraHookedLoaders.add(classLoader)) return
+        val monitorClass = PANDORA_MONITOR_CLASS.toClassOrNull(classLoader) ?: return
+        val propOverrides = profile.buildPropertyOverrides()
+
+        runCatching {
+            runCatching {
+                val field = monitorClass.getDeclaredField("lastModel")
+                field.isAccessible = true
+                field.set(null, profile.model)
+            }
+
+            monitorClass.declaredMethods.forEach { method ->
+                when {
+                    method.name == "getModel" &&
+                        method.parameterCount == 0 &&
+                        method.returnType == String::class.java -> {
+                        method.isAccessible = true
+                        module.hookToReturn(method, profile.model, protective = true)
+                    }
+
+                    (method.name == "getSystemProperties" ||
+                        method.name == "getStringFormSystemProperties") &&
+                        method.parameterCount == 1 &&
+                        method.parameterTypes[0] == String::class.java &&
+                        method.returnType == String::class.java -> {
+                        method.isAccessible = true
+                        module.hook(method)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept { chain ->
+                                val key = chain.args.firstOrNull() as? String
+                                val override = key?.let(propOverrides::get)
+                                override ?: chain.proceed()
+                            }
+                    }
+
+                    (method.name == "getString" || method.name == "getStringSystem") &&
+                        method.parameterCount == 2 &&
+                        method.parameterTypes[0] == ContentResolver::class.java &&
+                        method.parameterTypes[1] == String::class.java &&
+                        method.returnType == String::class.java -> {
+                        method.isAccessible = true
+                        module.hook(method)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept { chain ->
+                                val key = chain.args.getOrNull(1) as? String
+                                if (key != null && key in DeviceSpoofer.DEVICE_NAME_SETTING_KEYS) {
+                                    return@intercept profile.marketName
+                                }
+                                chain.proceed()
+                            }
+                    }
+                }
+            }
+            module.log(Log.INFO, TAG, "QQ Pandora DeviceInfoMonitor hooked")
+        }.onFailure {
+            module.log(Log.WARN, TAG, "QQ Pandora hook failed: ${it.message}")
         }
     }
 
@@ -125,7 +218,7 @@ internal class QqHooker : AppHooker {
                     module.log(
                         Log.INFO,
                         TAG,
-                        "QQ(:MSF) cached hook ${cachedMethod.declaringClass.name}.${cachedMethod.name} -> TABLET",
+                        "QQ cached hook ${cachedMethod.declaringClass.name}.${cachedMethod.name} -> TABLET",
                     )
                     return
                 }
@@ -151,7 +244,7 @@ internal class QqHooker : AppHooker {
                 }
 
                 if (resolvedPairs.isEmpty()) {
-                    module.log(Log.WARN, TAG, "QQ(:MSF) tablet enum getter not found (anchors=${anchorCandidates.size})")
+                    module.log(Log.WARN, TAG, "QQ tablet enum getter not found (anchors=${anchorCandidates.size})")
                     return
                 }
 
@@ -162,13 +255,14 @@ internal class QqHooker : AppHooker {
                 val winner = when {
                     strictMatches.size == 1 -> strictMatches.single()
                     strictMatches.size > 1 -> {
-                        module.log(Log.WARN, TAG, "QQ(:MSF) ambiguous strict candidates=${strictMatches.size}, aborting")
+                        module.log(Log.WARN, TAG, "QQ ambiguous strict candidates=${strictMatches.size}, aborting")
                         return
                     }
                     resolvedPairs.size == 1 -> resolvedPairs.single()
                     else -> {
                         val padUtilNarrowed = resolvedPairs.filter { (_, method, _) ->
-                            method.declaringClass.name == PAD_UTIL_CLASS
+                            method.declaringClass.name == PAD_UTIL_CLASS ||
+                                method.declaringClass.name == LEGACY_PAD_UTIL_CLASS
                         }
                         if (padUtilNarrowed.size == 1) {
                             padUtilNarrowed.single()
@@ -176,7 +270,7 @@ internal class QqHooker : AppHooker {
                             module.log(
                                 Log.WARN,
                                 TAG,
-                                "QQ(:MSF) ambiguous fallback candidates=${resolvedPairs.size}, aborting",
+                                "QQ ambiguous fallback candidates=${resolvedPairs.size}, aborting",
                             )
                             return
                         }
@@ -190,13 +284,13 @@ internal class QqHooker : AppHooker {
                 module.log(
                     Log.INFO,
                     TAG,
-                    "QQ(:MSF) hooked ${method.declaringClass.name}.${method.name} -> TABLET " +
+                    "QQ hooked ${method.declaringClass.name}.${method.name} -> TABLET " +
                         "(strict=${strictMatches.size == 1})",
                 )
             }
         }.onFailure {
             hookedLoaders.remove(classLoader)
-            module.log(Log.ERROR, TAG, "QQ(:MSF) tablet enum hook failed: ${it.stackTraceToString()}")
+            module.log(Log.ERROR, TAG, "QQ tablet enum hook failed: ${it.stackTraceToString()}")
         }
     }
 

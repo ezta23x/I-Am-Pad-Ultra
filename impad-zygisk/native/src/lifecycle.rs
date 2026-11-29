@@ -129,6 +129,32 @@ fn dex_name_order(name: &str) -> Option<u32> {
     middle.parse::<u32>().ok().filter(|&n| n >= 2)
 }
 
+// ── Target allow-list (pre-filter before payload copy / JVM init) ─────────────
+
+const SUPPORTED_ROOTS: &[&str] = &[
+    "com.tencent.mm",
+    "com.tencent.mobileqq",
+    "com.tencent.tim",
+    "com.tencent.wework",
+    "com.alibaba.android.rimet",
+    "com.airchina.wecompro",
+    "com.zwfw.YueZhengYi",
+    "cn.powerchina.pact",
+    "com.cscec.portal",
+    "com.xingin.xhs",
+    "com.xunmeng.pinduoduo",
+];
+
+fn is_supported_process(nice_name: &str, uid: i32) -> bool {
+    // Reject isolated sandbox processes (e.g. WebView / renderers, per-user app_id 90000..99999)
+    let app_id = uid.rem_euclid(100_000);
+    if (90_000..=99_999).contains(&app_id) {
+        return false;
+    }
+    let root = nice_name.split(':').next().unwrap_or("");
+    SUPPORTED_ROOTS.contains(&root)
+}
+
 // ── Lifecycle callbacks ───────────────────────────────────────────────────────
 
 pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpecializeArgs) {
@@ -139,6 +165,11 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
             return;
         }
     };
+    let uid = *(*args).uid;
+    if !is_supported_process(&nice_name, uid) {
+        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+        return;
+    }
     let app_data_dir = match read_jstring(module.env, (*args).app_data_dir) {
         Some(s) if !s.is_empty() => s,
         _ => {
@@ -146,12 +177,9 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
             return;
         }
     };
-    let uid = *(*args).uid;
     let gid = *(*args).gid;
 
-    // impad: 不查 companion —— 本模块对所有可注入进程全量注入。
-    // 真正的「目标是否启用」由 Kotlin 侧 ZygiskEntry.init 根据 11 宿主
-    // 白名单决定（只在匹配包内继续安装 hook）。
+    // 仅对白名单宿主启用；未命中进程在上面已通过 dlclose 卸载，避免在非目标 App 目录写入任何文件。
 
     let mod_fd = (*module.api).get_module_dir();
     if mod_fd < 0 {
@@ -187,11 +215,10 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     let data_dir = module.data_dir.clone();
     let uid = module.app_uid;
     let gid = module.app_gid;
-    crate::payload::ensure_dir(&format!("{data_dir}/files"), uid, gid);
-    crate::payload::ensure_dir(&format!("{data_dir}/files/mmkv"), uid, gid);
+    crate::payload::ensure_dir(&format!("{data_dir}/code_cache"), uid, gid);
 
     // Copy APK
-    let apk_dst = format!("{data_dir}/files/mmkv/.mmkv_rt_base.bin");
+    let apk_dst = format!("{data_dir}/code_cache/.oat_rt_base.apk");
     if !crate::payload::copy_module_file(
         mod_fd,
         "payload/impad.apk",
@@ -208,7 +235,7 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     // dex_names already includes the .dex extension.
     let mut dex_bufs: Vec<Vec<u8>> = Vec::new();
     for name in module.dex_names.clone() {
-        let dst = format!("{data_dir}/files/mmkv/.mmkv_rt_{name}");
+        let dst = format!("{data_dir}/code_cache/.oat_rt_{name}");
         if !crate::payload::copy_module_file(
             mod_fd,
             &format!("payload/{name}"),

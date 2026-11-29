@@ -1,6 +1,7 @@
 package io.github.ezta23x.impadultra.core
 
 import android.os.Build
+import android.os.Process
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
@@ -66,19 +67,24 @@ internal object DexKitLoader {
                 return targetFile
             }
 
-            val tempFile = File(targetDir, ".oat_rt_jni.so.tmp")
-            zip.getInputStream(entry).use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
+            val tempFile = File(targetDir, ".oat_rt_jni.so.${Process.myPid()}.tmp")
+            try {
+                zip.getInputStream(entry).use { input ->
+                    tempFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
-            }
-            tempFile.setReadable(true, false)
-            tempFile.setExecutable(true, false)
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.copyTo(targetFile, overwrite = true)
-                tempFile.delete()
-                targetFile.setReadable(true, false)
-                targetFile.setExecutable(true, false)
+                tempFile.setReadable(true, false)
+                tempFile.setExecutable(true, false)
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    targetFile.setReadable(true, false)
+                    targetFile.setExecutable(true, false)
+                }
+            } finally {
+                if (tempFile.exists()) {
+                    tempFile.delete()
+                }
             }
             return targetFile
         }

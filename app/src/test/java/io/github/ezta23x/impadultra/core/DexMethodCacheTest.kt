@@ -29,4 +29,21 @@ class DexMethodCacheTest {
         val cacheV2 = DexMethodCache.forTesting(cacheDir, "101_2000_18")
         assertNull(cacheV2.getRaw("m_q1"))
     }
+
+    @Test
+    fun tinkerStamp_changesWhenHotPatchDirectoryMutates() {
+        val dataDir = tempFolder.newFolder("host_data")
+        val initialStamp = DexMethodCache.computeTinkerStamp(dataDir)
+        assertEquals("0", initialStamp)
+
+        val tinkerDir = File(dataDir, "tinker").apply { mkdirs() }
+        val patchInfo = File(tinkerDir, "patch.info").apply { writeText("old=0\nnew=abc\n") }
+        val patchedStamp = DexMethodCache.computeTinkerStamp(dataDir)
+        assertTrue(patchedStamp != initialStamp)
+
+        patchInfo.writeText("old=abc\nnew=def12345\n")
+        patchInfo.setLastModified(patchInfo.lastModified() + 5_000L)
+        val updatedStamp = DexMethodCache.computeTinkerStamp(dataDir)
+        assertTrue(updatedStamp != patchedStamp)
+    }
 }

@@ -5,9 +5,11 @@ import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
-import io.github.ezta23x.impadultra.core.hookDexMethodToReturn
+import io.github.ezta23x.impadultra.core.hookToReturn
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.wrap.DexMethod
 import java.lang.reflect.Modifier
 import kotlin.coroutines.Continuation
 
@@ -35,53 +37,63 @@ internal class WeChatHooker : AppHooker {
             val classLoader = context.classLoader
 
             runCatching {
-                module.hookDexMethodToReturn(cache, "m_w1", classLoader, true, protective = true) {
-                    findMethod {
-                        excludePackages("android", "androidx", "com")
-                        matcher {
-                            modifiers(Modifier.PUBLIC or Modifier.FINAL)
-                            paramCount(3)
-                            paramTypes(
-                                String::class.java,
-                                String::class.java,
-                                Continuation::class.java,
-                            )
-                            usingStrings(
-                                "MicroMsg.CgiCheckLoginAsPad",
-                                "/cgi-bin/micromsg-bin/checkloginaspad",
-                            )
-                        }
-                    }.single().toDexMethod()
-                }
-            }.onFailure {
-                module.log(Log.ERROR, TAG, "WeChat checkLoginAsPad hook failed: ${it.message}")
-            }
-
-            runCatching {
-                module.hookDexMethodToReturn(cache, "m_w2", classLoader, true, protective = true) {
-                    findMethod {
-                        searchPackages("com.tencent.mm.ui")
-                        matcher {
-                            modifiers(Modifier.PUBLIC or Modifier.STATIC)
-                            paramCount(0)
-                            usingStrings("royole", "tecno", "ro.os_foldable_screen_support")
-                            returnType(Boolean::class.javaPrimitiveType!!)
-                        }
-                    }.singleOrNull()?.toDexMethod() ?: findMethod {
-                        searchPackages("com.tencent.mm.ui")
-                        matcher {
-                            modifiers(Modifier.PUBLIC or Modifier.STATIC)
-                            paramCount(0)
-                            returnType(Boolean::class.javaPrimitiveType!!)
-                            invokeMethods {
-                                add { usingStrings("royole") }
-                                add { usingStrings("ro.os_foldable_screen_support") }
+                val finders = linkedMapOf<String, DexKitBridge.() -> DexMethod>(
+                    "m_w1" to {
+                        findMethod {
+                            excludePackages("android", "androidx", "com")
+                            matcher {
+                                modifiers(Modifier.PUBLIC or Modifier.FINAL)
+                                paramCount(3)
+                                paramTypes(
+                                    String::class.java,
+                                    String::class.java,
+                                    Continuation::class.java,
+                                )
+                                usingStrings(
+                                    "MicroMsg.CgiCheckLoginAsPad",
+                                    "/cgi-bin/micromsg-bin/checkloginaspad",
+                                )
                             }
-                        }
-                    }.single().toDexMethod()
-                }
+                        }.single().toDexMethod()
+                    },
+                    "m_w2" to {
+                        findMethod {
+                            searchPackages("com.tencent.mm.ui")
+                            matcher {
+                                modifiers(Modifier.PUBLIC or Modifier.STATIC)
+                                paramCount(0)
+                                usingStrings("royole", "tecno", "ro.os_foldable_screen_support")
+                                returnType(Boolean::class.javaPrimitiveType!!)
+                            }
+                        }.singleOrNull()?.toDexMethod() ?: findMethod {
+                            searchPackages("com.tencent.mm.ui")
+                            matcher {
+                                modifiers(Modifier.PUBLIC or Modifier.STATIC)
+                                paramCount(0)
+                                returnType(Boolean::class.javaPrimitiveType!!)
+                                invokeMethods {
+                                    add { usingStrings("royole") }
+                                    add { usingStrings("ro.os_foldable_screen_support") }
+                                }
+                            }
+                        }.singleOrNull()?.toDexMethod() ?: findMethod {
+                            searchPackages("com.tencent.mm")
+                            matcher {
+                                modifiers(Modifier.PUBLIC or Modifier.STATIC)
+                                paramCount(0)
+                                returnType(Boolean::class.javaPrimitiveType!!)
+                                usingStrings("inTabletEnv")
+                            }
+                        }.single().toDexMethod()
+                    },
+                )
+                val methods = cache.findOrLoadAll(classLoader, finders)
+                val checkLoginAsPad = methods.getValue("m_w1")
+                val isFoldableOrTablet = methods.getValue("m_w2")
+                module.hookToReturn(checkLoginAsPad, true, protective = true)
+                module.hookToReturn(isFoldableOrTablet, true, protective = true)
             }.onFailure {
-                module.log(Log.ERROR, TAG, "WeChat isFoldableDevice hook failed: ${it.message}")
+                module.log(Log.ERROR, TAG, "WeChat atomic pad hook skipped: ${it.message}")
             }
         }
     }

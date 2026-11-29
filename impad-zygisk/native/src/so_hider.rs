@@ -83,7 +83,7 @@ unsafe fn remap_segment(start: usize, len: usize, orig_prot: c_int) -> bool {
     // If memfd_create fails, restore original protection and return
     let mfd = libc::syscall(
         libc::SYS_memfd_create,
-        c"wk".as_ptr(),
+        c"jit-cache".as_ptr(),
         libc::MFD_CLOEXEC as libc::c_ulong,
     ) as c_int;
     if mfd < 0 {

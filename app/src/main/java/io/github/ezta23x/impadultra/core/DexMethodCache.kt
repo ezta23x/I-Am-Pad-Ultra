@@ -62,6 +62,14 @@ internal class DexMethodCache private constructor(
                     File(sharedPrefs, name).takeIf { it.exists() }?.delete()
                 }
                 File(root, "files/impad").takeIf { it.exists() }?.deleteRecursively()
+                if (ZygiskRuntimeInfo.apkPath == null) {
+                    val mmkvDir = File(root, "files/mmkv")
+                    mmkvDir.listFiles()?.forEach { f ->
+                        if (f.name.startsWith(".mmkv_rt_")) {
+                            f.delete()
+                        }
+                    }
+                }
             }
         }
 
@@ -73,7 +81,23 @@ internal class DexMethodCache private constructor(
             dir.takeIf { it.isDirectory }
         }.getOrNull()
 
+        internal fun computeTinkerStamp(dataDir: File?): String {
+            if (dataDir == null) return "0"
+            return runCatching {
+                val tinkerDir = File(dataDir, "tinker")
+                if (!tinkerDir.isDirectory) return@runCatching "0"
+                val entries = tinkerDir.listFiles()
+                    ?.sortedBy { it.name }
+                    ?.joinToString("|") { "${it.name}:${it.lastModified()}:${it.length()}" }
+                    .orEmpty()
+                "${tinkerDir.lastModified()}_${entries.hashCode().toUInt().toString(16)}"
+            }.getOrDefault("0")
+        }
+
         private fun computeHostFingerprint(context: Context): String {
+            val dataDir = context.applicationInfo?.dataDir?.takeIf { it.isNotBlank() }?.let(::File)
+            val tinkerStamp = computeTinkerStamp(dataDir)
+
             val pkgIdentity = runCatching {
                 val pm = context.packageManager
                 val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -92,7 +116,7 @@ internal class DexMethodCache private constructor(
             }.getOrNull()
 
             if (pkgIdentity != null) {
-                return "${pkgIdentity}_${BuildConfig.VERSION_CODE}"
+                return "${pkgIdentity}_${tinkerStamp}_${BuildConfig.VERSION_CODE}"
             }
 
             val apkIdentity = runCatching {
@@ -100,7 +124,7 @@ internal class DexMethodCache private constructor(
                 "${apk.length()}_${apk.lastModified()}"
             }.getOrDefault("unknown")
 
-            return "${apkIdentity}_${BuildConfig.VERSION_CODE}"
+            return "${apkIdentity}_${tinkerStamp}_${BuildConfig.VERSION_CODE}"
         }
     }
 
@@ -126,6 +150,51 @@ internal class DexMethodCache private constructor(
         return foundMethod.getMethodInstance(classLoader).also {
             logger(Log.DEBUG, TAG, "Resolved [$cacheKey]: $it")
         }
+    }
+
+    /**
+     * Resolves multiple DexKit methods using at most one [DexKitBridge] session on cache miss.
+     *
+     * Either all requested methods resolve cleanly (and newly found descriptors are persisted
+     * together), or an exception is thrown before mutating the cache so callers can hook
+     * atomically without leaving partial hooks active.
+     */
+    fun findOrLoadAll(
+        classLoader: ClassLoader,
+        finders: Map<String, DexKitBridge.() -> DexMethod>,
+    ): Map<String, Method> = synchronized(lock) {
+        ensureLoaded()
+        val resolved = LinkedHashMap<String, Method>(finders.size)
+        val missing = LinkedHashMap<String, DexKitBridge.() -> DexMethod>()
+        for ((key, finder) in finders) {
+            val cached = loadCachedMethod(key, classLoader)
+            if (cached != null) {
+                resolved[key] = cached
+            } else {
+                missing[key] = finder
+            }
+        }
+        if (missing.isNotEmpty()) {
+            DexKitLoader.ensureLoaded()
+            DexKitBridge.create(classLoader, true).use { bridge ->
+                val newlyFound = LinkedHashMap<String, DexMethod>(missing.size)
+                for ((key, finder) in missing) {
+                    newlyFound[key] = bridge.finder()
+                }
+                val newlyResolved = LinkedHashMap<String, Method>(newlyFound.size)
+                for ((key, dexMethod) in newlyFound) {
+                    newlyResolved[key] = dexMethod.getMethodInstance(classLoader)
+                }
+                for ((key, dexMethod) in newlyFound) {
+                    val method = newlyResolved.getValue(key)
+                    resolved[key] = method
+                    props.setProperty(key, dexMethod.serialize())
+                    logger(Log.DEBUG, TAG, "Resolved [$key]: $method")
+                }
+                flushProps()
+            }
+        }
+        return resolved
     }
 
     fun tryLoadCached(cacheKey: String, classLoader: ClassLoader): Method? = synchronized(lock) {
@@ -211,13 +280,21 @@ internal class DexMethodCache private constructor(
             if (parent != null && !parent.exists()) {
                 parent.mkdirs()
             }
-            val tmp = File(parent, "${file.name}.tmp")
-            tmp.outputStream().buffered().use { out ->
-                props.store(out, null)
-            }
-            if (!tmp.renameTo(file)) {
-                tmp.copyTo(file, overwrite = true)
-                tmp.delete()
+            val tmp = File(
+                parent,
+                "${file.name}.${android.os.Process.myPid()}.${Thread.currentThread().id}.tmp",
+            )
+            try {
+                tmp.outputStream().buffered().use { out ->
+                    props.store(out, null)
+                }
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true)
+                }
+            } finally {
+                if (tmp.exists()) {
+                    tmp.delete()
+                }
             }
         }.onFailure {
             logger(Log.WARN, TAG, "Failed to persist cache: ${it.message}")
