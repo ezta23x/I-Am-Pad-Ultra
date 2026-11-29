@@ -3,8 +3,14 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Android API](https://img.shields.io/badge/API-27%2B-brightgreen.svg)](https://developer.android.com/about/versions/oreo/android-8.1)
 [![Xposed API](https://img.shields.io/badge/Xposed-API%20101%20%2F%20Zygisk-orange.svg)](https://github.com/LSPosed/LSPosed)
+[![GitHub Release](https://img.shields.io/github/v/release/ezta23x/I-Am-Pad-Ultra?label=Release)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
 
 在手机端实现主流应用平板多端协同登录的 Xposed（LSPosed）与 Zygisk 免框架模块。
+
+## 下载
+
+- **GitHub Releases（APK & Zygisk ZIP）**：[下载最新版本](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) · [查看全部版本](https://github.com/ezta23x/I-Am-Pad-Ultra/releases)
+- **LSPosed 模块仓库**：[Xposed-Modules-Repo / io.github.ezta23x.impadultra](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases)
 
 ## 运行模式
 
