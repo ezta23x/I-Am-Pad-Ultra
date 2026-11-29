@@ -84,10 +84,42 @@ jobs:
           VERSION="${TAG#v}"
           APK_PATH="impad.ultra-${VERSION}-release.apk"
           cp "dist-release/impad.ultra-release.apk" "$APK_PATH"
-          gh release create "$TAG" \
-            --title "impad ultra $TAG" \
-            --notes "自动发布：参考 NKU100/ImPad 修复 QQ 频繁掉线，保留多应用平板登录支持。"
-          gh release upload "$TAG" "$APK_PATH" --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "I'm Pad Ultra $TAG" \
+              --generate-notes
+          fi
+
+      - name: Sync Release to LSPosed Repo
+        if: steps.check_secrets.outputs.has_secrets == 'true' && startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}
+          MAIN_TOKEN: ${{ github.token }}
+          MAIN_REPO: ${{ github.repository }}
+          SHOP_REPO: Xposed-Modules-Repo/io.github.ezta23x.impadultra
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "LSPOSED_REPO_TOKEN not set; skipping LSPosed repo sync."
+            exit 0
+          fi
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_NAME="${VERSION_NAME:-${TAG#v}}"
+          SHOP_TAG="${VERSION_CODE}-${VERSION_NAME}"
+          APK_PATH="impad.ultra-${VERSION_NAME}-release.apk"
+          cp "dist-release/impad.ultra-release.apk" "$APK_PATH"
+          NOTES=$(GH_TOKEN="$MAIN_TOKEN" gh release view "$TAG" --repo "$MAIN_REPO" --json body -q .body 2>/dev/null || true)
+          if [ -z "$NOTES" ]; then
+            NOTES="Release ${VERSION_NAME} (synced from https://github.com/${MAIN_REPO}/releases/tag/${TAG})"
+          fi
+          gh release delete "$SHOP_TAG" --repo "$SHOP_REPO" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$SHOP_TAG" "$APK_PATH" \
+            --repo "$SHOP_REPO" \
+            --title "$VERSION_NAME" \
+            --notes "$NOTES"
 
   build_zygisk:
     needs: build
