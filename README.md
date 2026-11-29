@@ -2,7 +2,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Android API](https://img.shields.io/badge/API-27%2B-brightgreen.svg)](https://developer.android.com/about/versions/oreo/android-8.1)
-[![Xposed API](https://img.shields.io/badge/Xposed-API%20100%20%2F%20Zygisk-orange.svg)](https://github.com/LSPosed/LSPosed)
+[![Xposed API](https://img.shields.io/badge/Xposed-API%20101%20%2F%20Zygisk-orange.svg)](https://github.com/LSPosed/LSPosed)
 
 在手机端实现主流应用平板多端协同登录的 Xposed（LSPosed）与 Zygisk 免框架模块。
 
@@ -25,7 +25,7 @@
   - `code_cache/.oat_profile_meta` 指纹同时纳入宿主版本号、更新时间戳、`tinker` 热补丁目录变更及模块版本，热更后自动失效重扫，并用进程/线程隔离临时文件避免多进程写冲突。
 - **Zygisk 前置过滤与稳定性修复**
   - `do_pre_app_specialize` 前置校验 11 宿主包名白名单与隔离沙盒 UID，非目标应用直接 `dlclose` 卸载，零文件写入、零内存驻留。
-  - 修复 `EmbeddedXposedInterface.proceed()` 在 `void` 与静态方法上的空指针问题，兼容 Xposed API 100+，清理拼多多无缓存诊断日志 Hook。
+  - 修复 `EmbeddedXposedInterface.proceed()` 在 `void` 与静态方法上的空指针问题，适配 libxposed API 101+，清理拼多多无缓存诊断日志 Hook。
 
 ## 支持应用
 
