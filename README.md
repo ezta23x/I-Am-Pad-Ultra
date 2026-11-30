@@ -21,11 +21,10 @@
 
 ## 核心特性
 
-- **QQ 全渠道自洽伪装（小米平板 8 `25097RP43C` / `yupei`）与零常驻扫描**
-  - 覆盖 QQ 全非隔离进程，保持主进程、`:MSF` 与安全子进程设备画像一致。
-  - **Native C 层穿透拦截**：随模块内置 16KB 页对齐的 `libimpad_native.so`，通过 `dl_iterate_phdr` + `dlopen` / `android_dlopen_ext` 刷新 PLT/GOT，拦截 `libfekit.so`、`libqimei.so`、`libturing*.so`、`libkernel.so` 等对 `__system_property_get` / `__system_property_find` / `__system_property_read` / `__system_property_read_callback` 的读取。
-  - **Java / Pandora 双封口**：覆盖 `android.os.Build`（含反射 `Build.getString`）、`SystemProperties.get` / `getInt("persist.sys.muiltdisplay_type")`、`Settings` 设备名与 `DeviceInfoMonitor`（`getModel` / 系统属性 / memory cache），消除旧缓存回流。
-  - **协议锁与低痕迹**：通过 `QFixApplicationImplProxy` 桥接定位并缓存 `PadUtil` `TABLET` 枚举；命中缓存后不再加载 `libdexkit.so`。
+- **QQ 零 `.so` 注入前置挂钩与全进程协议统一**
+  - 覆盖 QQ 全非隔离进程（含主进程与 `:MSF`），统一返回 `PadUtil` `TABLET` 枚举，消除主进程与 `:MSF` `subappid` 分裂导致的协议异常。
+  - 在 `onPackageReady` 阶段直接通过 `Class.forName(..., initialize = false)` 定位 `PadUtil`（早于 `QFixApplicationImpl.attachBaseContext`），首次调用即同步静态缓存字段，不再往 QQ 进程加载 `libdexkit.so` 或 `libimpad_native.so`，也不写入缓存文件。
+  - 保留真机原始 `Build` / `SystemProperties` / `QIMEI` / Native 层环境不变，避免「外层伪装机型 vs 内层 `FEKit` 硬件签名」撕裂以及 GOT 篡改自检触发风险下线，同时自动清理历史残留缓存与 `.so` 副本。
 - **微信单次扫描原子挂钩与热补丁感知**
   - 限制仅主进程注入；冷启动时单次 `DexKitBridge` 扫描同时解析 `CgiCheckLoginAsPad` 与折叠屏/平板判定（含 8.0.78+ 反查及 `"inTabletEnv"` 兜底），任一缺失即放弃挂钩，避免半残状态暴露。
   - `code_cache/.oat_profile_meta` 指纹同时纳入宿主版本号、更新时间戳、`tinker` 热补丁目录变更及模块版本，热更后自动失效重扫，并用进程/线程隔离临时文件避免多进程写冲突。
@@ -37,7 +36,7 @@
 
 | 应用 | 包名 | 适配机制 |
 | :--- | :--- | :--- |
-| **QQ** | `com.tencent.mobileqq` | Native/Java/Pandora 小米平板 8 全字段画像 + `PadUtil` `TABLET` 枚举 |
+| **QQ** | `com.tencent.mobileqq` | `attachBaseContext` 前置零 `.so` `PadUtil` `TABLET` 枚举统一（零改机/零 GOT 劫持） |
 | **TIM** | `com.tencent.tim` | 小米平板 8 机型伪装 + `PadUtil` 布尔判定 + 模型缓存重置 |
 | **微信** | `com.tencent.mm` | 主进程原子挂钩，`CgiCheckLoginAsPad` + 折叠屏/`inTabletEnv` 判定 |
 | **企业微信** | `com.tencent.wework` | `WeworkServiceImpl.isAndroidPad*` |
@@ -54,13 +53,13 @@
 1. 从 [Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases) 下载对应版本的 APK（LSPosed 模式）或 Zygisk ZIP 刷入包（免框架模式）。
 2. 请勿在同一宿主应用上同时启用多个同类平板模式模块。
 3. 首次启用或从旧版迁移时建议流程（以 QQ 为例）：
-   - 在 HMA（隐藏应用列表）中对目标应用隐藏本模块，并确认 Root 隐藏配置正常。
-   - **彻底清除一次 QQ 应用数据**（清除历史手机指纹生成的 QIMEI 与 Pandora 旧缓存），随后冷启动至登录界面再正常登录。
+   - 在 HMA（隐藏应用列表）中对目标应用隐藏本模块，并确认 Root / Shamiko 等隐藏配置正常。
+   - **彻底强行停止 QQ 并清理缓存**，如曾使用过改机版本导致风控，建议清除 QQ 数据或等待风控冷却后以真机环境重新登录。
 
 ## 本地构建
 
 ```bash
-# 运行单元测试并构建 Debug / Release APK（需 NDK 27.2.12479018 + CMake 3.22.1）
+# 运行单元测试并构建 Debug / Release APK
 ./gradlew testDebugUnitTest assembleDebug assembleRelease
 
 # 使用自定义签名配置构建已签名 Release APK

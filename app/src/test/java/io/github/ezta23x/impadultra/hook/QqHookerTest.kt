@@ -2,8 +2,11 @@ package io.github.ezta23x.impadultra.hook
 
 import android.content.Context
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 
 class QqHookerTest {
 
@@ -24,6 +27,32 @@ class QqHookerTest {
         fun wrongParamCount(): DeviceType = DeviceType.PHONE
 
         fun instanceMethod(context: Context): DeviceType = DeviceType.PHONE
+    }
+
+    object MockPadUtilSingle {
+        private val initialized = AtomicBoolean(false)
+        private var cachedDeviceType: DeviceType = DeviceType.PHONE
+
+        @JvmStatic
+        fun getDeviceType(context: Context): DeviceType = cachedDeviceType
+
+        @JvmStatic
+        fun isFoldSwitchOpen(context: Context): Boolean = false
+
+        fun readState(): Pair<Boolean, DeviceType> = initialized.get() to cachedDeviceType
+
+        fun reset() {
+            initialized.set(false)
+            cachedDeviceType = DeviceType.PHONE
+        }
+    }
+
+    object MockPadUtilAmbiguous {
+        @JvmStatic
+        fun firstGetter(context: Context): DeviceType = DeviceType.PHONE
+
+        @JvmStatic
+        fun secondGetter(context: Context): DeviceType = DeviceType.PHONE
     }
 
     @Test
@@ -47,5 +76,32 @@ class QqHookerTest {
         assertNull(QqHooker.resolveTabletEnumConstant(nonEnum))
         assertNull(QqHooker.resolveTabletEnumConstant(noParams))
         assertNull(QqHooker.resolveTabletEnumConstant(instance))
+    }
+
+    @Test
+    fun resolveUniqueTabletGetter_handlesSingleAndAmbiguousGetters() {
+        val match = QqHooker.resolveUniqueTabletGetter(MockPadUtilSingle::class.java)
+        assertNotNull(match)
+        assertEquals("getDeviceType", match!!.first.name)
+        assertEquals(DeviceType.TABLET, match.second)
+
+        assertNull(QqHooker.resolveUniqueTabletGetter(MockPadUtilAmbiguous::class.java))
+    }
+
+    @Test
+    fun syncPadUtilCachedFields_updatesDeviceTypeAndInitializedFlag() {
+        MockPadUtilSingle.reset()
+        try {
+            QqHooker.syncPadUtilCachedFields(
+                MockPadUtilSingle::class.java,
+                DeviceType::class.java,
+                DeviceType.TABLET,
+            )
+            val (flag, deviceType) = MockPadUtilSingle.readState()
+            assertTrue(flag)
+            assertEquals(DeviceType.TABLET, deviceType)
+        } finally {
+            MockPadUtilSingle.reset()
+        }
     }
 }
