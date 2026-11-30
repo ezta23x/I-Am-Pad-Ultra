@@ -263,7 +263,7 @@ mod android_impl {
 }
 
 #[cfg(target_os = "android")]
-pub use android_impl::{CowOverrideResult, override_property_cow};
+pub use android_impl::override_property_cow;
 
 #[cfg(test)]
 mod tests {

@@ -158,7 +158,7 @@ fn is_supported_process(nice_name: &str, uid: i32) -> bool {
 // ── Lifecycle callbacks ───────────────────────────────────────────────────────
 
 pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpecializeArgs) {
-    if !(*args).is_child_zygote.is_null() && *(*args).is_child_zygote != 0 {
+    if !(*args).is_child_zygote.is_null() && *(*args).is_child_zygote {
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
