@@ -74,6 +74,8 @@ internal class QqHooker : AppHooker {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(stringHooker)
                 installedCount++
+            }.onFailure {
+                module.log(Log.WARN, TAG, "QQ hook SystemProperties.get(String) failed: ${it.message}")
             }
 
             runCatching {
@@ -87,6 +89,8 @@ internal class QqHooker : AppHooker {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(stringHooker)
                 installedCount++
+            }.onFailure {
+                module.log(Log.WARN, TAG, "QQ hook SystemProperties.get(String,String) failed: ${it.message}")
             }
 
             runCatching {
@@ -103,6 +107,8 @@ internal class QqHooker : AppHooker {
                         resolveIntPropertyOverride(key) ?: chain.proceed()
                     }
                 installedCount++
+            }.onFailure {
+                module.log(Log.WARN, TAG, "QQ hook SystemProperties.getInt(String,int) failed: ${it.message}")
             }
         }.onFailure {
             module.log(Log.WARN, TAG, "QQ SystemProperties hook failed: ${it.message}")
