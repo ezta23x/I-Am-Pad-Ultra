@@ -6,7 +6,7 @@
 // `preServerSpecialize` (dlclose — module does not inject into system_server).
 
 use crate::zygisk::{ApiTable, AppSpecializeArgs, DLCLOSE_MODULE_LIBRARY, ServerSpecializeArgs};
-use crate::{loge, logi};
+use crate::{loge, logi, logw};
 use jni::sys::{JNIEnv as RawJNIEnv, jobject, jstring};
 use libc::{gid_t, uid_t};
 use std::{
@@ -155,6 +155,60 @@ fn is_supported_process(nice_name: &str, uid: i32) -> bool {
     SUPPORTED_ROOTS.contains(&root)
 }
 
+const DEFAULT_ENABLED_ROOTS: &[&str] = &["com.tencent.mobileqq"];
+const SCOPE_CONF_REL_PATH: &CStr = c"scope.conf";
+
+fn parse_scope_conf(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect()
+}
+
+fn is_root_enabled_from_conf(root: &str, conf_text: Option<&str>) -> bool {
+    match conf_text {
+        Some(text) => parse_scope_conf(text).contains(&root),
+        None => DEFAULT_ENABLED_ROOTS.contains(&root),
+    }
+}
+
+fn read_scope_conf(mod_fd: RawFd) -> Option<String> {
+    let fd = unsafe {
+        libc::openat(
+            mod_fd,
+            SCOPE_CONF_REL_PATH.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::ENOENT) {
+            logw!("Zygisk: openat scope.conf failed: {err}");
+        }
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(1024);
+    let mut buf = [0u8; 1024];
+    while bytes.len() < 16 * 1024 {
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n == 0 {
+            break;
+        }
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            logw!("Zygisk: read scope.conf failed: {err}");
+            unsafe { libc::close(fd) };
+            return None;
+        }
+        bytes.extend_from_slice(&buf[..n as usize]);
+    }
+    unsafe { libc::close(fd) };
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 // ── Lifecycle callbacks ───────────────────────────────────────────────────────
 
 pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpecializeArgs) {
@@ -175,7 +229,28 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
 
-    if nice_name.split(':').next() == Some("com.tencent.mobileqq") {
+    let root = nice_name.split(':').next().unwrap_or("");
+    if root == "com.tencent.mm" && nice_name != "com.tencent.mm" {
+        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+        return;
+    }
+
+    let raw_mod_fd = (*module.api).get_module_dir();
+    if raw_mod_fd < 0 {
+        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+        return;
+    }
+    // SAFETY: raw_mod_fd is a valid owned fd returned by Zygisk API.
+    let mod_dir_fd = OwnedFd::from_raw_fd(raw_mod_fd);
+    let scope_conf = read_scope_conf(mod_dir_fd.as_raw_fd());
+    if !is_root_enabled_from_conf(root, scope_conf.as_deref()) {
+        drop(mod_dir_fd);
+        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+        return;
+    }
+
+    if root == "com.tencent.mobileqq" {
+        drop(mod_dir_fd);
         #[cfg(target_os = "android")]
         {
             let char_res = crate::prop_cow::override_property_cow(
@@ -196,41 +271,30 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
 
-    if nice_name.split(':').next() == Some("com.tencent.mm") && nice_name != "com.tencent.mm" {
-        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
-        return;
-    }
-
     let app_data_dir = match read_jstring(module.env, (*args).app_data_dir) {
         Some(s) if !s.is_empty() => s,
         _ => {
+            drop(mod_dir_fd);
             (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
             return;
         }
     };
     let gid = *(*args).gid;
 
-    // 仅对白名单宿主启用；未命中进程在上面已通过 dlclose 卸载，避免在非目标 App 目录写入任何文件。
-
-    let mod_fd = (*module.api).get_module_dir();
-    if mod_fd < 0 {
+    // 仅对 scope.conf 启用的白名单宿主继续初始化；其余进程上面已 dlclose 卸载。
+    module.dex_names = read_dex_list(mod_dir_fd.as_raw_fd(), "payload/dex.list");
+    if module.dex_names.is_empty() {
+        loge!("Zygisk: empty or missing payload/dex.list");
+        drop(mod_dir_fd);
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
-    // SAFETY: mod_fd is a valid fd returned by Zygisk API
-    module.module_dir_fd = Some(OwnedFd::from_raw_fd(mod_fd));
+
+    module.module_dir_fd = Some(mod_dir_fd);
     module.app_uid = uid as uid_t;
     module.app_gid = gid as gid_t;
     module.data_dir = app_data_dir;
-
     module.process_name = nice_name.clone();
-    module.dex_names = read_dex_list(mod_fd, "payload/dex.list");
-    if module.dex_names.is_empty() {
-        loge!("Zygisk: empty or missing payload/dex.list");
-        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
-        return;
-    }
-
     module.enabled = true;
     logi!("Zygisk: preAppSpecialize OK for {nice_name}");
 }
@@ -380,4 +444,34 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
 
 pub unsafe fn do_pre_server_specialize(module: &mut ImpPadModule, _args: *mut ServerSpecializeArgs) {
     (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_scope_enables_only_qq() {
+        assert!(is_root_enabled_from_conf("com.tencent.mobileqq", None));
+        assert!(!is_root_enabled_from_conf("com.tencent.mm", None));
+        assert!(!is_root_enabled_from_conf("com.xingin.xhs", None));
+    }
+
+    #[test]
+    fn explicit_empty_or_comment_scope_disables_all() {
+        let empty = "";
+        let comments = "# I'm Pad Ultra scope\n   # disabled all\n\n";
+        assert!(!is_root_enabled_from_conf("com.tencent.mobileqq", Some(empty)));
+        assert!(!is_root_enabled_from_conf("com.tencent.mobileqq", Some(comments)));
+        assert!(!is_root_enabled_from_conf("com.tencent.mm", Some(comments)));
+    }
+
+    #[test]
+    fn custom_scope_parses_comments_whitespace_and_multiple_apps() {
+        let conf = "  # enabled targets\n com.tencent.mobileqq \n\ncom.xingin.xhs\n# com.tencent.mm\n";
+        assert!(is_root_enabled_from_conf("com.tencent.mobileqq", Some(conf)));
+        assert!(is_root_enabled_from_conf("com.xingin.xhs", Some(conf)));
+        assert!(!is_root_enabled_from_conf("com.tencent.mm", Some(conf)));
+        assert!(!is_root_enabled_from_conf("com.tencent.tim", Some(conf)));
+    }
 }

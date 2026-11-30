@@ -3,5 +3,5 @@ name=${moduleName}
 version=${versionName}
 versionCode=${versionCode}
 author=ezta23x
-description=I'm Pad Ultra — Zygisk mode. 平板登录伪装 for 11 宿主（微信/QQ/TIM/企微/钉钉/小红书/拼多多/国航之翼/粤政易/中电建/中建）。安装即对所有 11 宿主生效。
+description=I'm Pad Ultra — Zygisk mode. 默认仅对 QQ 启用零 Hook 平板属性，可在 KernelSU WebUI 按应用独立开关 11 宿主。
 #updateJson=

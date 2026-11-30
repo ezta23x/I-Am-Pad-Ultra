@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>I'm Pad Ultra · Zygisk 作用域设置</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f5f7;
+      --card: #ffffff;
+      --text: #181a1f;
+      --muted: #5f6673;
+      --border: #e1e4ea;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.12);
+      --ok: #15803d;
+      --ok-soft: rgba(21, 128, 61, 0.12);
+      --warn: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.12);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317;
+        --card: #1b1e25;
+        --text: #eef1f6;
+        --muted: #9aa3b2;
+        --border: #2b303b;
+        --accent: #60a5fa;
+        --accent-soft: rgba(96, 165, 250, 0.16);
+        --ok: #4ade80;
+        --ok-soft: rgba(74, 222, 128, 0.14);
+        --warn: #fbbf24;
+        --warn-soft: rgba(251, 191, 36, 0.14);
+      }
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      padding: 16px 14px 96px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .header {
+      margin-bottom: 14px;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .header p {
+      margin: 6px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .banner {
+      display: none;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      border-radius: 12px;
+      font-size: 13px;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+    .banner.show { display: block; }
+    .banner.ok { border-color: transparent; background: var(--ok-soft); color: var(--ok); }
+    .banner.warn { border-color: transparent; background: var(--warn-soft); color: var(--warn); }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .chip-btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip-btn:active { opacity: 0.7; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 14px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .row:last-child { border-bottom: none; }
+    .meta { min-width: 0; flex: 1; }
+    .title-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .app-name {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .badge.ok { background: var(--ok-soft); color: var(--ok); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .badge.info { background: var(--accent-soft); color: var(--accent); }
+    .pkg {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      word-break: break-all;
+    }
+    .desc {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .switch {
+      position: relative;
+      width: 46px;
+      height: 26px;
+      flex-shrink: 0;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: var(--border);
+      border-radius: 999px;
+      transition: background 0.18s ease;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+      transition: transform 0.18s ease;
+    }
+    .switch input:checked + .slider {
+      background: var(--accent);
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(20px);
+    }
+    .footer-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 10px 14px 14px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 10px;
+    }
+    .action-btn {
+      flex: 1;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 10px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .action-btn.secondary {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .action-btn.primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .action-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>I'm Pad Ultra · Zygisk 作用域</h1>
+    <p>勾选需要生效的应用；未勾选应用将在 zygote fork 阶段直接 <code>dlclose</code> 卸载，零注入残留。修改后强行停止目标 App 即可生效，无需重启手机。</p>
+  </div>
+
+  <div id="banner" class="banner"></div>
+
+  <div class="toolbar">
+    <button class="chip-btn" type="button" onclick="applyPreset('qq')">仅开 QQ（推荐）</button>
+    <button class="chip-btn" type="button" onclick="applyPreset('all')">全选</button>
+    <button class="chip-btn" type="button" onclick="applyPreset('none')">全部关闭</button>
+    <button class="chip-btn" type="button" onclick="loadConfig()">重新读取</button>
+  </div>
+
+  <div id="app-list" class="card"></div>
+
+  <div class="footer-bar">
+    <button id="btn-save" class="action-btn secondary" type="button" onclick="saveConfig(false)">保存配置</button>
+    <button id="btn-save-stop" class="action-btn primary" type="button" onclick="saveConfig(true)">保存并重启变更 App</button>
+  </div>
+
+  <script>
+    const APPS = [
+      {
+        pkg: "com.tencent.mobileqq",
+        name: "QQ",
+        badge: { text: "零 Hook COW · 推荐", cls: "ok" },
+        desc: "仅修改 QQ 进程内属性页后立即卸载模块，不改全局系统属性。",
+      },
+      {
+        pkg: "com.tencent.mm",
+        name: "微信",
+        badge: { text: "Play 版暂不稳定", cls: "warn" },
+        desc: "需要内嵌 ART Hook；Google Play 版如提示无测试资格请保持关闭。",
+      },
+      { pkg: "com.tencent.tim", name: "TIM", badge: { text: "ART Hook", cls: "info" }, desc: "切换为平板在线模式。" },
+      { pkg: "com.tencent.wework", name: "企业微信", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
+      { pkg: "com.alibaba.android.rimet", name: "钉钉", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
+      { pkg: "com.xingin.xhs", name: "小红书", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板模式适配。" },
+      { pkg: "com.xunmeng.pinduoduo", name: "拼多多", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板模式适配。" },
+      { pkg: "com.airchina.wecompro", name: "国航之翼", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
+      { pkg: "com.zwfw.YueZhengYi", name: "粤政易", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
+      { pkg: "cn.powerchina.pact", name: "中电建", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
+      { pkg: "com.cscec.portal", name: "中建门户", badge: { text: "ART Hook", cls: "info" }, desc: "启用平板设备伪装。" },
+    ];
+
+    const ALLOWED_SET = new Set(APPS.map((a) => a.pkg));
+    let selectedSet = new Set(["com.tencent.mobileqq"]);
+    let savedBaselineSet = new Set(["com.tencent.mobileqq"]);
+    let callbackSeq = 0;
+
+    function ksuToast(msg) {
+      try {
+        if (window.ksu && typeof window.ksu.toast === "function") {
+          window.ksu.toast(msg);
+        }
+      } catch (_) {}
+    }
+
+    function showBanner(text, kind) {
+      const el = document.getElementById("banner");
+      el.textContent = text;
+      el.className = "banner show" + (kind ? " " + kind : "");
+    }
+
+    function ksuExec(command, options = {}) {
+      return new Promise((resolve) => {
+        if (!window.ksu || typeof window.ksu.exec !== "function") {
+          resolve({ errno: -1, stdout: "", stderr: "window.ksu.exec unavailable" });
+          return;
+        }
+        const cbName = "exec_callback_" + Date.now() + "_" + (++callbackSeq);
+        window[cbName] = (errno, stdout, stderr) => {
+          try {
+            delete window[cbName];
+          } catch (_) {
+            window[cbName] = undefined;
+          }
+          resolve({
+            errno: Number(errno),
+            stdout: stdout || "",
+            stderr: stderr || "",
+          });
+        };
+        try {
+          window.ksu.exec(command, JSON.stringify(options), cbName);
+        } catch (err) {
+          try {
+            delete window[cbName];
+          } catch (_) {
+            window[cbName] = undefined;
+          }
+          resolve({ errno: -1, stdout: "", stderr: String(err) });
+        }
+      });
+    }
+
+    function renderList() {
+      const container = document.getElementById("app-list");
+      container.innerHTML = "";
+      for (const app of APPS) {
+        const row = document.createElement("label");
+        row.className = "row";
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+
+        const titleLine = document.createElement("div");
+        titleLine.className = "title-line";
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "app-name";
+        nameSpan.textContent = app.name;
+        titleLine.appendChild(nameSpan);
+
+        if (app.badge) {
+          const badge = document.createElement("span");
+          badge.className = "badge " + app.badge.cls;
+          badge.textContent = app.badge.text;
+          titleLine.appendChild(badge);
+        }
+
+        const pkgDiv = document.createElement("div");
+        pkgDiv.className = "pkg";
+        pkgDiv.textContent = app.pkg;
+
+        const descDiv = document.createElement("div");
+        descDiv.className = "desc";
+        descDiv.textContent = app.desc;
+
+        meta.appendChild(titleLine);
+        meta.appendChild(pkgDiv);
+        meta.appendChild(descDiv);
+
+        const sw = document.createElement("div");
+        sw.className = "switch";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = selectedSet.has(app.pkg);
+        input.addEventListener("change", () => {
+          if (input.checked) {
+            selectedSet.add(app.pkg);
+          } else {
+            selectedSet.delete(app.pkg);
+          }
+        });
+
+        const slider = document.createElement("span");
+        slider.className = "slider";
+        sw.appendChild(input);
+        sw.appendChild(slider);
+
+        row.appendChild(meta);
+        row.appendChild(sw);
+        container.appendChild(row);
+      }
+    }
+
+    function applyPreset(mode) {
+      if (mode === "qq") {
+        selectedSet = new Set(["com.tencent.mobileqq"]);
+      } else if (mode === "all") {
+        selectedSet = new Set(APPS.map((a) => a.pkg));
+      } else if (mode === "none") {
+        selectedSet = new Set();
+      }
+      renderList();
+      showBanner("已切换选择（尚未保存，请点击下方保存按钮）", "");
+    }
+
+    async function loadConfig() {
+      const cmd = [
+        'CONF=""',
+        'for p in /data/adb/modules_update/impad_ultra_zygisk/scope.conf /data/adb/modules/impad_ultra_zygisk/scope.conf /data/adb/impad_ultra_scope.conf; do',
+        '  if [ -f "$p" ]; then CONF="$p"; break; fi',
+        'done',
+        'if [ -n "$CONF" ]; then',
+        '  printf "__FOUND__:%s\\n" "$CONF"',
+        '  cat "$CONF"',
+        'else',
+        '  printf "__DEFAULT__\\n"',
+        'fi',
+      ].join("\n");
+
+      const res = await ksuExec(cmd);
+      if (res.errno !== 0) {
+        selectedSet = new Set(["com.tencent.mobileqq"]);
+        savedBaselineSet = new Set(selectedSet);
+        renderList();
+        showBanner("未检测到 KernelSU Root 桥接，当前显示默认配置（仅 QQ）。", "warn");
+        return;
+      }
+
+      const lines = res.stdout.replace(/\r/g, "").split("\n");
+      const firstNonEmptyIdx = lines.findIndex((l) => l.trim().length > 0);
+      const marker = firstNonEmptyIdx >= 0 ? lines[firstNonEmptyIdx].trim() : "__DEFAULT__";
+
+      if (marker.startsWith("__FOUND__:")) {
+        const parsed = new Set();
+        for (let i = firstNonEmptyIdx + 1; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line || line.startsWith("#")) continue;
+          if (ALLOWED_SET.has(line)) parsed.add(line);
+        }
+        selectedSet = parsed;
+        savedBaselineSet = new Set(parsed);
+        renderList();
+        showBanner("已加载配置（已启用 " + selectedSet.size + " 个应用）", "ok");
+      } else {
+        selectedSet = new Set(["com.tencent.mobileqq"]);
+        savedBaselineSet = new Set(selectedSet);
+        renderList();
+        showBanner("当前为初始默认配置（仅开启 QQ）", "ok");
+      }
+    }
+
+    function setSaving(disabled) {
+      document.getElementById("btn-save").disabled = disabled;
+      document.getElementById("btn-save-stop").disabled = disabled;
+    }
+
+    async function saveConfig(forceStopChanged) {
+      setSaving(true);
+      try {
+        const enabledPkgs = APPS.map((a) => a.pkg).filter((p) => selectedSet.has(p) && ALLOWED_SET.has(p));
+        const disabledPkgs = APPS.map((a) => a.pkg).filter((p) => !selectedSet.has(p) && ALLOWED_SET.has(p));
+        const changedPkgs = APPS.map((a) => a.pkg).filter(
+          (p) => selectedSet.has(p) !== savedBaselineSet.has(p)
+        );
+
+        const printfArgs = ["'# I'\\''m Pad Ultra Zygisk scope'"];
+        for (const p of enabledPkgs) {
+          printfArgs.push("'" + p + "'");
+        }
+
+        const lines = [
+          'PERSIST="/data/adb/impad_ultra_scope.conf"',
+          'TMP_PERSIST="/data/adb/.impad_ultra_scope.conf.tmp"',
+          "printf '%s\\n' " + printfArgs.join(" ") + ' > "$TMP_PERSIST" || exit 1',
+          'chown 0:0 "$TMP_PERSIST" 2>/dev/null || true',
+          'chmod 0644 "$TMP_PERSIST"',
+          'chcon u:object_r:system_file:s0 "$TMP_PERSIST" 2>/dev/null || true',
+          'mv -f "$TMP_PERSIST" "$PERSIST" || exit 1',
+          'WRITTEN=0',
+          'for dir in /data/adb/modules/impad_ultra_zygisk /data/adb/modules_update/impad_ultra_zygisk; do',
+          '  if [ -d "$dir" ]; then',
+          '    TMP="$dir/.scope.conf.tmp"',
+          '    cp -f "$PERSIST" "$TMP" || exit 1',
+          '    chown 0:0 "$TMP" 2>/dev/null || true',
+          '    chmod 0644 "$TMP"',
+          '    chcon u:object_r:system_file:s0 "$TMP" 2>/dev/null || true',
+          '    mv -f "$TMP" "$dir/scope.conf" || exit 1',
+          '    WRITTEN=$((WRITTEN + 1))',
+          '  fi',
+          'done',
+        ];
+
+        if (disabledPkgs.length > 0) {
+          lines.push("for pkg in " + disabledPkgs.join(" ") + "; do");
+          lines.push('  for cdir in /data/user/*/"$pkg"/code_cache; do');
+          lines.push('    [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_* "$cdir"/.oat_profile_meta');
+          lines.push("  done");
+          lines.push("done");
+        }
+
+        if (forceStopChanged && changedPkgs.length > 0) {
+          lines.push("for pkg in " + changedPkgs.join(" ") + "; do");
+          lines.push('  am force-stop "$pkg" >/dev/null 2>&1 || true');
+          lines.push("done");
+        }
+
+        lines.push('printf "OK:%d\\n" "$WRITTEN"');
+
+        const res = await ksuExec(lines.join("\n"));
+        if (res.errno === 0 && res.stdout.includes("OK:")) {
+          savedBaselineSet = new Set(enabledPkgs);
+          const msg = forceStopChanged
+            ? "已保存（启用 " + enabledPkgs.length + " 项），并重启 " + changedPkgs.length + " 个变更应用"
+            : "已保存（启用 " + enabledPkgs.length + " 项），重开目标 App 后生效";
+          showBanner(msg, "ok");
+          ksuToast(msg);
+        } else {
+          const errMsg = "保存失败 (errno=" + res.errno + "): " + (res.stderr || res.stdout || "unknown");
+          showBanner(errMsg, "warn");
+          ksuToast("保存失败");
+        }
+      } finally {
+        setSaving(false);
+      }
+    }
+
+    renderList();
+    loadConfig();
+  </script>
+</body>
+</html>

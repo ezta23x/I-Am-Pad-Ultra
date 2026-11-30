@@ -19,7 +19,7 @@ SONAME=impad_zygisk
 MODULE_ID=impad_ultra_zygisk
 MODULE_NAME="I'm Pad Ultra (Zygisk)"
 AUTHOR="ezta23x"
-DESCRIPTION="I'm Pad Ultra — Zygisk mode. 平板登录伪装 for 11 宿主（微信/QQ/TIM/企微/钉钉/小红书/拼多多/国航之翼/粤政易/中电建/中建）。"
+DESCRIPTION="I'm Pad Ultra — Zygisk mode. 默认仅对 QQ 启用零 Hook 平板属性，可在 KernelSU WebUI 按应用独立开关 11 宿主。"
 
 VERSION_CODE=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)
 DEFAULT_VER=$(grep -E 'versionName\s*=' "$ROOT/app/build.gradle.kts" | head -1 | sed -E 's/.*"([^"]+)".*/\1/')

@@ -145,9 +145,41 @@ extract "$ZIPFILE" "payload/impad.apk" "$MODPATH"
 extract_payload_dex "$MODPATH/payload/impad.apk" "$MODPATH/payload"
 ui_print "  impad payload installed to $MODPATH/payload"
 
+ui_print "- Extracting WebUI"
+mkdir -p "$MODPATH/webroot"
+extract "$ZIPFILE" "webroot/index.html" "$MODPATH"
+
+ui_print "- Configuring app scope"
+PERSIST_SCOPE="/data/adb/impad_ultra_scope.conf"
+OLD_SCOPE="/data/adb/modules/impad_ultra_zygisk/scope.conf"
+if [ -f "$OLD_SCOPE" ]; then
+  cp -f "$OLD_SCOPE" "$MODPATH/scope.conf"
+  cp -f "$OLD_SCOPE" "$PERSIST_SCOPE"
+  ui_print "  Preserved existing scope from installed module"
+elif [ -f "$PERSIST_SCOPE" ]; then
+  cp -f "$PERSIST_SCOPE" "$MODPATH/scope.conf"
+  ui_print "  Restored scope from $PERSIST_SCOPE"
+else
+  printf '%s\n' '# I'\''m Pad Ultra Zygisk scope' 'com.tencent.mobileqq' > "$MODPATH/scope.conf"
+  cp -f "$MODPATH/scope.conf" "$PERSIST_SCOPE"
+  ui_print "  Initialized default scope (QQ only)"
+fi
+chmod 0644 "$PERSIST_SCOPE" 2>/dev/null || true
+
+CLEANED_SCOPE=$(tr -d '\r' < "$MODPATH/scope.conf" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.wework com.alibaba.android.rimet com.airchina.wecompro com.zwfw.YueZhengYi cn.powerchina.pact com.cscec.portal com.xingin.xhs com.xunmeng.pinduoduo; do
+  if ! printf '%s\n' "$CLEANED_SCOPE" | grep -qx "$pkg"; then
+    for cdir in /data/user/*/"$pkg"/code_cache; do
+      [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_* "$cdir"/.oat_profile_meta
+    done
+  fi
+done
+
 ui_print "- Setting permissions"
 set_perm_recursive "$MODPATH/zygisk" 0 0 0755 0644
 set_perm_recursive "$MODPATH/payload" 0 0 0755 0644
+set_perm "$MODPATH/scope.conf" 0 0 0644
+chcon u:object_r:system_file:s0 "$MODPATH/scope.conf" 2>/dev/null || true
 set_perm "$MODPATH/module.prop" 0 0 0644
 set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755

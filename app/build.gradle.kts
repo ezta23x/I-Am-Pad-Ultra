@@ -10,7 +10,7 @@ android {
         applicationId = "io.github.ezta23x.impadultra"
         minSdk = 27
         targetSdk = 36
-        versionCode = 23
+        versionCode = 24
         versionName = "1.4.2-pre"
     }
 
