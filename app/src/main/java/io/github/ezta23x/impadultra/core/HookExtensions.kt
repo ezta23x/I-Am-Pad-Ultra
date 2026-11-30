@@ -1,7 +1,9 @@
 package io.github.ezta23x.impadultra.core
 
 import android.app.Application
+import android.app.Instrumentation
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClassOrNull
@@ -32,20 +34,43 @@ internal fun XposedModule.afterApplicationAttach(
         }
     }
 
-    val useBaseContextAttached = tinkerMethod != null
-    val method = tinkerMethod ?: Application::class.resolve().firstMethod { name("onCreate") }.self
-
-    hook(method).intercept { chain ->
-        if (useBaseContextAttached) {
+    if (tinkerMethod != null) {
+        hook(tinkerMethod).intercept { chain ->
             val result = chain.proceed()
             val context = (chain.thisObject as? Context)?.takeIf { it.classLoader != null }
                 ?: (chain.args.firstOrNull() as? Context)
             context?.let(actionWrapper)
-            return@intercept result
+            result
         }
-        val context = chain.thisObject as? Context
-        context?.let(actionWrapper)
-        return@intercept chain.proceed()
+    } else {
+        runCatching {
+            val attachBaseContext = ContextWrapper::class.java.getDeclaredMethod(
+                "attachBaseContext",
+                Context::class.java,
+            ).apply { isAccessible = true }
+            hook(attachBaseContext).intercept { chain ->
+                val result = chain.proceed()
+                if (chain.thisObject is Application) {
+                    (chain.thisObject as? Context)?.let(actionWrapper)
+                }
+                result
+            }
+        }.onFailure {
+            log(Log.WARN, tag, "ContextWrapper.attachBaseContext hook failed: ${it.message}")
+        }
+    }
+
+    runCatching {
+        val callApplicationOnCreate = Instrumentation::class.java.getDeclaredMethod(
+            "callApplicationOnCreate",
+            Application::class.java,
+        ).apply { isAccessible = true }
+        hook(callApplicationOnCreate).intercept { chain ->
+            (chain.args.firstOrNull() as? Application)?.let(actionWrapper)
+            chain.proceed()
+        }
+    }.onFailure {
+        log(Log.WARN, tag, "Instrumentation.callApplicationOnCreate hook failed: ${it.message}")
     }
 }
 

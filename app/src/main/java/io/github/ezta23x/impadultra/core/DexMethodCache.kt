@@ -9,6 +9,7 @@ import io.github.libxposed.api.XposedModule
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.wrap.DexMethod
 import java.io.File
+import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.Properties
 
@@ -37,6 +38,16 @@ internal class DexMethodCache private constructor(
         private const val TAG = "DexMethodCache"
         internal const val CACHE_FILE_NAME = ".oat_profile_meta"
         private const val KEY_FINGERPRINT = "_fp"
+        internal const val EMPTY_LIST_SENTINEL = "_empty_"
+
+        internal fun encodeExecutableDescriptors(descriptors: List<String>): String =
+            if (descriptors.isEmpty()) EMPTY_LIST_SENTINEL else descriptors.joinToString("|")
+
+        internal fun decodeExecutableDescriptors(raw: String): List<String>? = when {
+            raw.isBlank() -> null
+            raw == EMPTY_LIST_SENTINEL -> emptyList()
+            else -> raw.split('|').filter { it.isNotBlank() }
+        }
 
         internal fun forTesting(
             cacheDir: File,
@@ -197,6 +208,88 @@ internal class DexMethodCache private constructor(
         return resolved
     }
 
+    internal data class ResolvedHooks(
+        val methods: Map<String, Method>,
+        val callers: List<Executable>,
+    )
+
+    /**
+     * Resolves target [finders] together with their direct Dex call sites (`callers`),
+     * caching both in `.oat_profile_meta` under a single [DexKitBridge] session on cache miss.
+     */
+    fun findOrLoadAllWithCallers(
+        classLoader: ClassLoader,
+        callersCacheKey: String,
+        finders: Map<String, DexKitBridge.() -> DexMethod>,
+    ): ResolvedHooks = synchronized(lock) {
+        ensureLoaded()
+        val resolved = LinkedHashMap<String, Method>(finders.size)
+        val missing = LinkedHashMap<String, DexKitBridge.() -> DexMethod>()
+        for ((key, finder) in finders) {
+            val cached = loadCachedMethod(key, classLoader)
+            if (cached != null) {
+                resolved[key] = cached
+            } else {
+                missing[key] = finder
+            }
+        }
+        val cachedCallers = if (missing.isEmpty()) {
+            loadCachedCallers(callersCacheKey, classLoader)
+        } else {
+            null
+        }
+        if (missing.isEmpty() && cachedCallers != null) {
+            return ResolvedHooks(resolved, cachedCallers)
+        }
+
+        DexKitLoader.ensureLoaded()
+        DexKitBridge.create(classLoader, true).use { bridge ->
+            val newlyFound = LinkedHashMap<String, DexMethod>(missing.size)
+            for ((key, finder) in missing) {
+                newlyFound[key] = bridge.finder()
+            }
+            val newlyResolved = LinkedHashMap<String, Method>(newlyFound.size)
+            for ((key, dexMethod) in newlyFound) {
+                newlyResolved[key] = dexMethod.getMethodInstance(classLoader)
+            }
+            val allTargetMethods = LinkedHashMap<String, Method>(resolved.size + newlyResolved.size)
+            allTargetMethods.putAll(resolved)
+            allTargetMethods.putAll(newlyResolved)
+
+            val callerExecutables = LinkedHashMap<String, Executable>()
+            for (targetMethod in allTargetMethods.values) {
+                val callers = bridge.getMethodData(targetMethod)?.callers.orEmpty()
+                for (callerData in callers) {
+                    if (!callerData.isMethod && !callerData.isConstructor) continue
+                    val serialized = callerData.toDexMethod().serialize()
+                    if (callerExecutables.containsKey(serialized)) continue
+                    val exec: Executable? = runCatching {
+                        if (callerData.isConstructor) {
+                            callerData.getConstructorInstance(classLoader)
+                        } else {
+                            callerData.getMethodInstance(classLoader)
+                        }
+                    }.getOrNull()
+                    if (exec != null) {
+                        callerExecutables[serialized] = exec
+                    }
+                }
+            }
+
+            for ((key, dexMethod) in newlyFound) {
+                val method = newlyResolved.getValue(key)
+                props.setProperty(key, dexMethod.serialize())
+                logger(Log.DEBUG, TAG, "Resolved [$key]: $method")
+            }
+            props.setProperty(
+                callersCacheKey,
+                encodeExecutableDescriptors(callerExecutables.keys.toList()),
+            )
+            flushProps()
+            return ResolvedHooks(allTargetMethods, callerExecutables.values.toList())
+        }
+    }
+
     fun tryLoadCached(cacheKey: String, classLoader: ClassLoader): Method? = synchronized(lock) {
         ensureLoaded()
         return loadCachedMethod(cacheKey, classLoader)
@@ -266,6 +359,30 @@ internal class DexMethodCache private constructor(
                 "Cached method invalid [$cacheKey], falling back to DexKit: ${it.message}",
             )
         }.getOrNull()
+    }
+
+    private fun loadCachedCallers(cacheKey: String, classLoader: ClassLoader): List<Executable>? {
+        val raw = props.getProperty(cacheKey) ?: return null
+        val descriptors = decodeExecutableDescriptors(raw) ?: return null
+        val loaded = ArrayList<Executable>(descriptors.size)
+        for (descriptor in descriptors) {
+            val exec = runCatching {
+                val dexMethod = DexMethod(descriptor)
+                if (dexMethod.isConstructor) {
+                    dexMethod.getConstructorInstance(classLoader)
+                } else {
+                    dexMethod.getMethodInstance(classLoader)
+                }
+            }.getOrNull()
+            if (exec == null) {
+                props.remove(cacheKey)
+                flushProps()
+                logger(Log.WARN, TAG, "Cached callers invalid [$cacheKey], falling back to DexKit")
+                return null
+            }
+            loaded.add(exec)
+        }
+        return loaded
     }
 
     private fun putAndFlush(key: String, value: String) {

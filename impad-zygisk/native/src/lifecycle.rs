@@ -196,6 +196,11 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
 
+    if nice_name.split(':').next() == Some("com.tencent.mm") && nice_name != "com.tencent.mm" {
+        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+        return;
+    }
+
     let app_data_dir = match read_jstring(module.env, (*args).app_data_dir) {
         Some(s) if !s.is_empty() => s,
         _ => {

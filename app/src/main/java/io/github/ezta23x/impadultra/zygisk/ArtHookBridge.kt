@@ -32,7 +32,7 @@ class ArtHookBridge : IHookBridge {
     override val frameworkName: String = "Zygisk"
     override val frameworkVersion: String = "v1"
     override val frameworkVersionCode: Long = 1
-    override val isDeoptimizationSupported: Boolean = false
+    override val isDeoptimizationSupported: Boolean = true
 
     private val hookCounterInternal = AtomicLong(0L)
     override val hookCounter: Long get() = hookCounterInternal.get()
@@ -98,7 +98,17 @@ class ArtHookBridge : IHookBridge {
         return ArtUnhookHandle(member, callback, hookId, registration)
     }
 
-    override fun deoptimize(executable: Executable): Boolean = false
+    override fun deoptimize(executable: Executable): Boolean {
+        if (Modifier.isAbstract(executable.modifiers) ||
+            Modifier.isNative(executable.modifiers) ||
+            Proxy.isProxyClass(executable.declaringClass) ||
+            Modifier.isInterface(executable.declaringClass.modifiers)
+        ) {
+            return false
+        }
+        val targetArt = nativeGetArtMethod(executable)
+        return if (targetArt == 0L) false else nativeDeoptimizeMethod(targetArt)
+    }
 
     internal fun hideLoadedModuleLibraries(): Boolean = nativeHideLoadedModuleLibraries()
 
@@ -390,6 +400,7 @@ class ArtHookBridge : IHookBridge {
         @JvmStatic private external fun nativeTrustDexFile(dexFile: DexFile): Boolean
         @JvmStatic private external fun nativeAllocateInstance(clazz: Class<*>): Any
         @JvmStatic private external fun nativeHideLoadedModuleLibraries(): Boolean
+        @JvmStatic private external fun nativeDeoptimizeMethod(targetArt: Long): Boolean
     }
 
     private inner class ArtUnhookHandle(

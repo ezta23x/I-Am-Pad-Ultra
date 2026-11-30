@@ -29,6 +29,8 @@ pub const ACC_PUBLIC: u32 = 0x0001;
 pub const ACC_PRIVATE: u32 = 0x0002;
 pub const ACC_PROTECTED: u32 = 0x0004;
 pub const ACC_STATIC: u32 = 0x0008;
+pub const ACC_NATIVE: u32 = 0x0100;
+pub const ACC_ABSTRACT: u32 = 0x0400;
 pub const ACC_COMPILE_DONT_BOTHER: u32 = 0x02000000;
 pub const ACC_FAST_INTERPRETER: u32 = 0x40000000; // kAccFastInterpreterToInterpreterInvoke
 pub const ACC_INTRINSIC: u32 = 0x80000000;
@@ -60,6 +62,7 @@ static G_SET_DEX_FILE_TRUSTED_METHOD: AtomicUsize = AtomicUsize::new(0);
 static G_RUNTIME_INSTANCE: AtomicUsize = AtomicUsize::new(0); // Runtime::instance_ (void**)
 static G_SET_RUNTIME_DEBUG_STATE: AtomicUsize = AtomicUsize::new(0); // SetRuntimeDebugState
 static G_SET_JAVA_DEBUGGABLE: AtomicUsize = AtomicUsize::new(0); // SetJavaDebuggable
+static G_QUICK_TO_INTERP_BRIDGE: AtomicUsize = AtomicUsize::new(0); // art_quick_to_interpreter_bridge
 
 // Hook record table
 struct HookRecord {
@@ -602,6 +605,19 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
     if runtime_instance == 0 || (set_runtime_debug_state == 0 && set_java_debuggable == 0) {
         logw!("Zygisk: Runtime::instance_ or SetRuntimeDebugState unavailable");
     }
+
+    let mut quick_to_interp = resolve("art_quick_to_interpreter_bridge", false);
+    if quick_to_interp == 0
+        && let Some(off) = find_symbol_in_file(&art.path, "art_quick_to_interpreter_bridge")
+    {
+        quick_to_interp = art.base + off;
+    }
+    if quick_to_interp != 0 {
+        G_QUICK_TO_INTERP_BRIDGE.store(quick_to_interp, Ordering::Release);
+    } else {
+        logw!("Zygisk: art_quick_to_interpreter_bridge unavailable; caller deoptimization disabled");
+    }
+
     *G_HOOK_RECORDS.lock().unwrap() = Some(HashMap::new());
     G_POOL_STORAGE.get_or_init(|| pool);
     G_INITIALIZED.store(true, Ordering::Release);
@@ -805,6 +821,54 @@ pub fn unhook_method(_env: *mut RawJNIEnv, target_art: usize, backup_art: usize)
         .remove(&target_art);
     logi!("Zygisk: unhooked target={:#x}", target_art);
     0
+}
+
+/// Deoptimize a caller ArtMethod by clearing precompiled/fast-interpreter flags
+/// and routing its quick code entry point to `art_quick_to_interpreter_bridge`.
+pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
+    if !is_initialized() || target_art == 0 {
+        return false;
+    }
+    let interp_bridge = G_QUICK_TO_INTERP_BRIDGE.load(Ordering::Acquire);
+    if interp_bridge == 0 {
+        return false;
+    }
+
+    let method_size = G_ART_METHOD_SIZE.load(Ordering::Relaxed);
+    let af_off = G_ACCESS_FLAGS_OFFSET.load(Ordering::Relaxed);
+    let ep_off = G_ENTRY_POINT_OFFSET.load(Ordering::Relaxed);
+    let precomp = G_ACC_PRECOMPILED.load(Ordering::Relaxed) as u32;
+    let fast_interp = G_ACC_FAST_INTERPRETER.load(Ordering::Relaxed) as u32;
+
+    let suspend = unsafe { ScopedArtSuspend::new("ArtHooker Deoptimizing") };
+    if !suspend.active() {
+        return false;
+    }
+
+    unsafe {
+        if G_HOOK_RECORDS
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|m| m.contains_key(&target_art))
+        {
+            return false;
+        }
+        let orig_flags = ((target_art + af_off) as *const u32).read_volatile();
+        if (orig_flags & (ACC_NATIVE | ACC_ABSTRACT)) != 0 {
+            return false;
+        }
+        let mut tw = WritableArtMethod::new();
+        if !tw.acquire(target_art, method_size) {
+            return false;
+        }
+        call_set_not_intrinsic(target_art);
+        let af_ptr = (target_art + af_off) as *mut u32;
+        let updated = (af_ptr.read_volatile() | ACC_COMPILE_DONT_BOTHER) & !precomp & !fast_interp;
+        af_ptr.write_volatile(updated);
+        ((target_art + ep_off) as *mut usize).write_volatile(interp_bridge);
+    }
+    true
 }
 
 /// Toggle Runtime debug state around DexFile_setTrusted for OEM compatibility.

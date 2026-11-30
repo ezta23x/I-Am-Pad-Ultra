@@ -87,11 +87,22 @@ internal class WeChatHooker : AppHooker {
                         }.single().toDexMethod()
                     },
                 )
-                val methods = cache.findOrLoadAll(classLoader, finders)
-                val checkLoginAsPad = methods.getValue("m_w1")
-                val isFoldableOrTablet = methods.getValue("m_w2")
+                val resolved = cache.findOrLoadAllWithCallers(classLoader, "m_wc", finders)
+                val checkLoginAsPad = resolved.methods.getValue("m_w1")
+                val isFoldableOrTablet = resolved.methods.getValue("m_w2")
                 module.hookToReturn(checkLoginAsPad, true, protective = true)
                 module.hookToReturn(isFoldableOrTablet, true, protective = true)
+                var deoptimized = 0
+                for (caller in resolved.callers) {
+                    if (runCatching { module.deoptimize(caller) }.getOrDefault(false)) {
+                        deoptimized++
+                    }
+                }
+                module.log(
+                    Log.INFO,
+                    TAG,
+                    "WeChat hooked m_w1/m_w2 (deoptimized=$deoptimized/${resolved.callers.size})",
+                )
             }.onFailure {
                 module.log(Log.ERROR, TAG, "WeChat atomic pad hook skipped: ${it.message}")
             }

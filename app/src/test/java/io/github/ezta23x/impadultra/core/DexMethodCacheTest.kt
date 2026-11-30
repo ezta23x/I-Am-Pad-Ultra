@@ -46,4 +46,19 @@ class DexMethodCacheTest {
         val updatedStamp = DexMethodCache.computeTinkerStamp(dataDir)
         assertTrue(updatedStamp != patchedStamp)
     }
+
+    @Test
+    fun executableDescriptorCodec_preservesSemicolonsAndEmptySentinel() {
+        val descriptors = listOf(
+            "Lcom/tencent/mm/ui/LauncherUI;->onCreate(Landroid/os/Bundle;)V",
+            "Lcom/tencent/mm/app/Worker;-><init>(Ljava/lang/String;)V",
+        )
+        val encoded = DexMethodCache.encodeExecutableDescriptors(descriptors)
+        assertEquals(descriptors, DexMethodCache.decodeExecutableDescriptors(encoded))
+
+        val emptyEncoded = DexMethodCache.encodeExecutableDescriptors(emptyList())
+        assertEquals(DexMethodCache.EMPTY_LIST_SENTINEL, emptyEncoded)
+        assertEquals(emptyList<String>(), DexMethodCache.decodeExecutableDescriptors(emptyEncoded))
+        assertNull(DexMethodCache.decodeExecutableDescriptors(""))
+    }
 }
