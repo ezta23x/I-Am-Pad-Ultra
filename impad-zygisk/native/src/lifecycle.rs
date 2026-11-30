@@ -170,6 +170,28 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
+
+    if nice_name.split(':').next() == Some("com.tencent.mobileqq") {
+        #[cfg(target_os = "android")]
+        {
+            let char_res = crate::prop_cow::override_property_cow(
+                c"ro.build.characteristics",
+                "tablet",
+                |v| v.contains("tablet"),
+            );
+            let fold_res = crate::prop_cow::override_property_cow(
+                c"persist.sys.muiltdisplay_type",
+                "0",
+                |v| v != "2",
+            );
+            logi!(
+                "Zygisk: QQ zero-hook COW ({nice_name}) characteristics={char_res:?} muiltdisplay={fold_res:?}"
+            );
+        }
+        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+        return;
+    }
+
     let app_data_dir = match read_jstring(module.env, (*args).app_data_dir) {
         Some(s) if !s.is_empty() => s,
         _ => {

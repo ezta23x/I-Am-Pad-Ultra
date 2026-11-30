@@ -5,6 +5,7 @@ mod lifecycle;
 mod logging;
 mod natives;
 mod payload;
+mod prop_cow;
 mod so_hider;
 mod zygisk;
 
