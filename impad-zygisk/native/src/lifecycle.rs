@@ -8,7 +8,7 @@
 use crate::payload::AlignedDexBuffer;
 use crate::zygisk::{ApiTable, AppSpecializeArgs, DLCLOSE_MODULE_LIBRARY, ServerSpecializeArgs};
 use crate::{loge, logi, logw};
-use jni::sys::{JNI_FALSE, JNI_TRUE, JNIEnv as RawJNIEnv, jobject, jstring};
+use jni::sys::{JNI_FALSE, JNIEnv as RawJNIEnv, jobject, jstring};
 use std::{
     ffi::{CStr, c_char},
     os::{
@@ -442,7 +442,7 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         return;
     }
 
-    let j_dexkit_ok = if dexkit_registered { JNI_TRUE } else { JNI_FALSE };
+    let j_dexkit_ok: libc::c_int = if dexkit_registered { 1 } else { 0 };
     ((*fns).v1_6.CallStaticVoidMethod)(module.env, entry_cls, init_mid, j_process, j_dexkit_ok);
     let failed = ((*fns).v1_6.ExceptionCheck)(module.env) != JNI_FALSE;
     if failed {

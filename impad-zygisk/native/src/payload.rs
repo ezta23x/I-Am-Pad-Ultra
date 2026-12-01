@@ -265,7 +265,7 @@ pub unsafe fn dlopen_module_library(
     }
 
     let size = st.st_size as usize;
-    if libc::ftruncate(mfd, st.st_size) < 0 {
+    if libc::ftruncate(mfd, st.st_size as libc::off_t) < 0 {
         libc::close(mfd);
         libc::close(fd);
         return std::ptr::null_mut();
