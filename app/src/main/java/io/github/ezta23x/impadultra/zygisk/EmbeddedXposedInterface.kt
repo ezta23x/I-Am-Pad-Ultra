@@ -100,7 +100,7 @@ private class EmbeddedHookBuilder(
                         param.result = result
                         param.extra = chain
                     } catch (t: Throwable) {
-                        if (!protective) {
+                        if (!protective || t === chain.lastOriginalThrowable) {
                             param.throwable = t
                             return
                         }
@@ -130,6 +130,9 @@ private class EmbeddedChain(
 ) : XposedInterface.Chain {
 
     var proceeded: Boolean = false
+        private set
+
+    var lastOriginalThrowable: Throwable? = null
         private set
 
     override fun getExecutable(): Executable = executable
@@ -172,13 +175,18 @@ private class EmbeddedChain(
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun invokeOriginal(thisObject: Any?, args: Array<Any?>): Any? = when (executable) {
-        is Method -> bridge.invokeOriginalMethod(executable, thisObject, args)
-        is Constructor<*> -> {
-            bridge.invokeOriginalConstructor(executable as Constructor<Any?>, thisObject, args)
-            null
+    private fun invokeOriginal(thisObject: Any?, args: Array<Any?>): Any? = try {
+        when (executable) {
+            is Method -> bridge.invokeOriginalMethod(executable, thisObject, args)
+            is Constructor<*> -> {
+                bridge.invokeOriginalConstructor(executable as Constructor<Any?>, thisObject, args)
+                null
+            }
+            else -> error("unsupported executable: $executable")
         }
-        else -> error("unsupported executable: $executable")
+    } catch (t: Throwable) {
+        lastOriginalThrowable = t
+        throw t
     }
 }
 

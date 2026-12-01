@@ -35,26 +35,30 @@ internal fun XposedModule.afterApplicationAttach(
     }
 
     if (tinkerMethod != null) {
-        hook(tinkerMethod).intercept { chain ->
-            val result = chain.proceed()
-            val context = (chain.thisObject as? Context)?.takeIf { it.classLoader != null }
-                ?: (chain.args.firstOrNull() as? Context)
-            context?.let(actionWrapper)
-            result
-        }
+        hook(tinkerMethod)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val result = chain.proceed()
+                val context = (chain.thisObject as? Context)?.takeIf { it.classLoader != null }
+                    ?: (chain.args.firstOrNull() as? Context)
+                context?.let(actionWrapper)
+                result
+            }
     } else {
         runCatching {
             val attachBaseContext = ContextWrapper::class.java.getDeclaredMethod(
                 "attachBaseContext",
                 Context::class.java,
             ).apply { isAccessible = true }
-            hook(attachBaseContext).intercept { chain ->
-                val result = chain.proceed()
-                if (chain.thisObject is Application) {
-                    (chain.thisObject as? Context)?.let(actionWrapper)
+            hook(attachBaseContext)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (chain.thisObject is Application) {
+                        (chain.thisObject as? Context)?.let(actionWrapper)
+                    }
+                    result
                 }
-                result
-            }
         }.onFailure {
             log(Log.WARN, tag, "ContextWrapper.attachBaseContext hook failed: ${it.message}")
         }
@@ -65,10 +69,12 @@ internal fun XposedModule.afterApplicationAttach(
             "callApplicationOnCreate",
             Application::class.java,
         ).apply { isAccessible = true }
-        hook(callApplicationOnCreate).intercept { chain ->
-            (chain.args.firstOrNull() as? Application)?.let(actionWrapper)
-            chain.proceed()
-        }
+        hook(callApplicationOnCreate)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                (chain.args.firstOrNull() as? Application)?.let(actionWrapper)
+                chain.proceed()
+            }
     }.onFailure {
         log(Log.WARN, tag, "Instrumentation.callApplicationOnCreate hook failed: ${it.message}")
     }

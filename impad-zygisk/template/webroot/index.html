@@ -268,7 +268,7 @@
 
   <div class="footer-bar">
     <button id="btn-save" class="action-btn secondary" type="button" onclick="saveConfig(false)">仅保存配置</button>
-    <button id="btn-save-stop" class="action-btn primary" type="button" onclick="saveConfig(true)">保存并重启变更 App</button>
+    <button id="btn-save-stop" class="action-btn primary" type="button" onclick="saveConfig(true)">保存并强行停止生效</button>
   </div>
 
   <script>
@@ -567,6 +567,7 @@
         const changedPkgs = APPS.map((a) => a.pkg).filter(
           (p) => selectedSet.has(p) !== savedBaselineSet.has(p)
         );
+        const stopTargets = changedPkgs.length > 0 ? changedPkgs : enabledPkgs;
 
         const printfArgs = ["'# I'\\''m Pad Ultra Zygisk scope'"];
         for (const p of enabledPkgs) {
@@ -608,8 +609,8 @@
           lines.push("done");
         }
 
-        if (forceStopChanged && changedPkgs.length > 0) {
-          lines.push("for pkg in " + changedPkgs.join(" ") + "; do");
+        if (forceStopChanged && stopTargets.length > 0) {
+          lines.push("for pkg in " + stopTargets.join(" ") + "; do");
           lines.push('  am force-stop "$pkg" >/dev/null 2>&1 || true');
           lines.push("done");
         }
@@ -621,7 +622,7 @@
           savedBaselineSet = new Set(enabledPkgs);
           updateStatusPill();
           const msg = forceStopChanged
-            ? "已保存（启用 " + enabledPkgs.length + " 项），并重启 " + changedPkgs.length + " 个变更应用"
+            ? "已保存（启用 " + enabledPkgs.length + " 项），已强行停止 " + stopTargets.length + " 个应用，重新打开即生效"
             : "已保存（启用 " + enabledPkgs.length + " 项），重开目标 App 后生效";
           showBanner(msg, "ok");
           ksuToast(msg);

@@ -238,8 +238,8 @@ internal class DexMethodCache private constructor(
         callersCacheKey: String,
         finders: Map<String, DexKitBridge.() -> DexMethod>,
         optionalFinders: Map<String, DexKitBridge.() -> DexMethod?> = emptyMap(),
-        callerFilter: (targetKey: String, callerClassName: String, optionalMethods: Map<String, Method?>) -> Boolean =
-            { _, _, _ -> true },
+        callerFilter: (targetKey: String, targetMethod: Method, callerClassName: String, optionalMethods: Map<String, Method?>) -> Boolean =
+            { _, _, _, _ -> true },
     ): ResolvedHooks = synchronized(lock) {
         ensureLoaded()
         val resolved = LinkedHashMap<String, Method>(finders.size)
@@ -315,7 +315,7 @@ internal class DexMethodCache private constructor(
                 val callers = bridge.getMethodData(targetMethod)?.callers.orEmpty()
                 for (callerData in callers) {
                     if (!callerData.isMethod && !callerData.isConstructor) continue
-                    if (!callerFilter(targetKey, callerData.className, allOptionalMethods)) continue
+                    if (!callerFilter(targetKey, targetMethod, callerData.className, allOptionalMethods)) continue
                     val serialized = callerData.toDexMethod().serialize()
                     if (callerExecutables.containsKey(serialized)) continue
                     val exec: Executable? = runCatching {

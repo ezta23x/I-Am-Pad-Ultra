@@ -335,6 +335,17 @@ pub unsafe fn dlopen_module_library(
 
 // ── InMemoryDexClassLoader ────────────────────────────────────────────────────
 
+unsafe fn clear_pending_exception(env: *mut RawJNIEnv) -> bool {
+    let fns = *env;
+    if ((*fns).v1_6.ExceptionCheck)(env) != jni::sys::JNI_FALSE {
+        ((*fns).v1_6.ExceptionDescribe)(env);
+        ((*fns).v1_6.ExceptionClear)(env);
+        true
+    } else {
+        false
+    }
+}
+
 /// Build an InMemoryDexClassLoader over `AlignedDexBuffer` slices owned by `ImpPadModule`.
 pub unsafe fn build_dex_classloader(
     env: *mut RawJNIEnv,
@@ -347,7 +358,10 @@ pub unsafe fn build_dex_classloader(
     }
     let fns = *env;
     let bb_class = ((*fns).v1_6.FindClass)(env, c"java/nio/ByteBuffer".as_ptr());
-    if bb_class.is_null() {
+    if clear_pending_exception(env) || bb_class.is_null() {
+        if !bb_class.is_null() {
+            ((*fns).v1_6.DeleteLocalRef)(env, bb_class);
+        }
         loge!("Zygisk: FindClass ByteBuffer failed");
         return std::ptr::null_mut();
     }
@@ -357,24 +371,39 @@ pub unsafe fn build_dex_classloader(
         bb_class,
         std::ptr::null_mut(),
     );
-    if arr.is_null() {
+    if clear_pending_exception(env) || arr.is_null() {
+        if !arr.is_null() {
+            ((*fns).v1_6.DeleteLocalRef)(env, arr);
+        }
         ((*fns).v1_6.DeleteLocalRef)(env, bb_class);
         return std::ptr::null_mut();
     }
     for (i, buf) in dex_buffers.iter().enumerate() {
         let bb = ((*fns).v1_6.NewDirectByteBuffer)(env, buf.as_ptr() as *mut _, buf.len() as i64);
-        if bb.is_null() {
+        if clear_pending_exception(env) || bb.is_null() {
             loge!("Zygisk: NewDirectByteBuffer failed for DEX index {i}");
+            if !bb.is_null() {
+                ((*fns).v1_6.DeleteLocalRef)(env, bb);
+            }
             ((*fns).v1_6.DeleteLocalRef)(env, arr);
             ((*fns).v1_6.DeleteLocalRef)(env, bb_class);
             return std::ptr::null_mut();
         }
         ((*fns).v1_6.SetObjectArrayElement)(env, arr, i as i32, bb);
         ((*fns).v1_6.DeleteLocalRef)(env, bb);
+        if clear_pending_exception(env) {
+            loge!("Zygisk: SetObjectArrayElement failed for DEX index {i}");
+            ((*fns).v1_6.DeleteLocalRef)(env, arr);
+            ((*fns).v1_6.DeleteLocalRef)(env, bb_class);
+            return std::ptr::null_mut();
+        }
     }
     let cl_class = ((*fns).v1_6.FindClass)(env, c"dalvik/system/InMemoryDexClassLoader".as_ptr());
-    if cl_class.is_null() {
+    if clear_pending_exception(env) || cl_class.is_null() {
         loge!("Zygisk: FindClass InMemoryDexClassLoader failed");
+        if !cl_class.is_null() {
+            ((*fns).v1_6.DeleteLocalRef)(env, cl_class);
+        }
         ((*fns).v1_6.DeleteLocalRef)(env, arr);
         ((*fns).v1_6.DeleteLocalRef)(env, bb_class);
         return std::ptr::null_mut();
@@ -385,7 +414,7 @@ pub unsafe fn build_dex_classloader(
         c"<init>".as_ptr(),
         c"([Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V".as_ptr(),
     );
-    if ctor.is_null() {
+    if clear_pending_exception(env) || ctor.is_null() {
         loge!("Zygisk: GetMethodID InMemoryDexClassLoader.<init> failed");
         ((*fns).v1_6.DeleteLocalRef)(env, cl_class);
         ((*fns).v1_6.DeleteLocalRef)(env, arr);
@@ -393,15 +422,27 @@ pub unsafe fn build_dex_classloader(
         return std::ptr::null_mut();
     }
     let loader = ((*fns).v1_6.NewObject)(env, cl_class, ctor, arr, parent_loader);
+    let loader_threw = clear_pending_exception(env);
     ((*fns).v1_6.DeleteLocalRef)(env, cl_class);
     ((*fns).v1_6.DeleteLocalRef)(env, arr);
     ((*fns).v1_6.DeleteLocalRef)(env, bb_class);
-    if loader.is_null() {
+    if loader_threw || loader.is_null() {
+        if !loader.is_null() {
+            ((*fns).v1_6.DeleteLocalRef)(env, loader);
+        }
         loge!("Zygisk: InMemoryDexClassLoader construction failed");
         return std::ptr::null_mut();
     }
     let global = ((*fns).v1_6.NewGlobalRef)(env, loader);
+    let ref_threw = clear_pending_exception(env);
     ((*fns).v1_6.DeleteLocalRef)(env, loader);
+    if ref_threw || global.is_null() {
+        if !global.is_null() {
+            ((*fns).v1_6.DeleteGlobalRef)(env, global);
+        }
+        loge!("Zygisk: NewGlobalRef InMemoryDexClassLoader failed");
+        return std::ptr::null_mut();
+    }
     global
 }
 

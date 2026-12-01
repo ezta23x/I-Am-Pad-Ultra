@@ -21,13 +21,15 @@ internal class WeChatHooker : AppHooker {
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.WeChat"
         private const val CALLERS_CACHE_KEY = "m_wc2"
-        private const val STACK_INSPECT_DEPTH = 4
+        private const val STACK_INSPECT_DEPTH = 8
 
         private val HOOK_FRAME_PREFIXES = listOf(
             "io.github.ezta23x.impadultra.",
+            "io.github.libxposed.",
             "de.robv.android.xposed.",
             "org.lsposed.",
             "LSPHooker_",
+            "EdHooker_",
             "java.lang.reflect.",
             "java.lang.Thread",
             "java.lang.Throwable",
@@ -54,13 +56,16 @@ internal class WeChatHooker : AppHooker {
             classNames: Sequence<String>,
             workerProfileClass: String?,
             loginUtilClass: String?,
+            hookedUiClass: String? = null,
         ): Boolean {
             // Safe fallback on unfamiliar WeChat versions where anchor classes could not be resolved.
             if (workerProfileClass == null || loginUtilClass == null) {
                 return true
             }
             return classNames
-                .filter { name -> HOOK_FRAME_PREFIXES.none { name.startsWith(it) } }
+                .filter { name ->
+                    name != hookedUiClass && HOOK_FRAME_PREFIXES.none { name.startsWith(it) }
+                }
                 .take(STACK_INSPECT_DEPTH)
                 .any { isPadAuthCallerClass(it, workerProfileClass, loginUtilClass) }
         }
@@ -86,6 +91,21 @@ internal class WeChatHooker : AppHooker {
                     "m_w1" to {
                         findMethod {
                             excludePackages("android", "androidx", "com")
+                            matcher {
+                                modifiers(Modifier.PUBLIC or Modifier.FINAL)
+                                paramCount(3)
+                                paramTypes(
+                                    String::class.java,
+                                    String::class.java,
+                                    Continuation::class.java,
+                                )
+                                usingStrings(
+                                    "MicroMsg.CgiCheckLoginAsPad",
+                                    "/cgi-bin/micromsg-bin/checkloginaspad",
+                                )
+                            }
+                        }.singleOrNull()?.toDexMethod() ?: findMethod {
+                            excludePackages("android", "androidx", "kotlin", "kotlinx")
                             matcher {
                                 modifiers(Modifier.PUBLIC or Modifier.FINAL)
                                 paramCount(3)
@@ -148,7 +168,7 @@ internal class WeChatHooker : AppHooker {
                     },
                     "m_w4" to {
                         findMethod {
-                            excludePackages("android", "androidx", "com")
+                            excludePackages("android", "androidx", "kotlin", "kotlinx")
                             matcher {
                                 modifiers(Modifier.PUBLIC or Modifier.STATIC)
                                 paramCount(2)
@@ -164,8 +184,8 @@ internal class WeChatHooker : AppHooker {
                     callersCacheKey = CALLERS_CACHE_KEY,
                     finders = finders,
                     optionalFinders = optionalFinders,
-                    callerFilter = { key, callerCls, opt ->
-                        if (key == "m_w1") {
+                    callerFilter = { key, targetMethod, callerCls, opt ->
+                        if (key == "m_w1" || callerCls == targetMethod.declaringClass.name) {
                             true
                         } else {
                             val wpCls = opt["m_w3"]?.declaringClass?.name
@@ -177,6 +197,7 @@ internal class WeChatHooker : AppHooker {
 
                 val checkLoginAsPad = resolved.methods.getValue("m_w1")
                 val isFoldableOrTablet = resolved.methods.getValue("m_w2")
+                val foldableUiClass = isFoldableOrTablet.declaringClass.name
                 val workerProfileClass = resolved.optionalMethods["m_w3"]?.declaringClass?.name
                 val loginUtilClass = resolved.optionalMethods["m_w4"]?.declaringClass?.name
 
@@ -186,7 +207,7 @@ internal class WeChatHooker : AppHooker {
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept { chain ->
                             val frames = Throwable().stackTrace.asSequence().map { it.className }
-                            if (shouldSpoofFoldableForStack(frames, workerProfileClass, loginUtilClass)) {
+                            if (shouldSpoofFoldableForStack(frames, workerProfileClass, loginUtilClass, foldableUiClass)) {
                                 true
                             } else {
                                 chain.proceed()

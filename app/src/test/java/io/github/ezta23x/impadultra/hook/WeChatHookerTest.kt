@@ -70,6 +70,47 @@ class WeChatHookerTest {
     }
 
     @Test
+    fun spoofEnabled_withLibxposedAndUiWrapperFramesAboveAuthCaller() {
+        val lsposedChainStack = sequenceOf(
+            "io.github.libxposed.service.XposedBridge",
+            "io.github.libxposed.api.XposedInterface",
+            "EdHooker_xyz987",
+            "io.github.ezta23x.impadultra.hook.WeChatHooker\$hook\$1",
+            "com.tencent.mm.ui.vk",
+            "com.tencent.mm.ui.vk",
+            "com.tencent.mm.ui.vk",
+            "com.tencent.mm.app.s7",
+            "uu.d1",
+        )
+        assertTrue(
+            WeChatHooker.shouldSpoofFoldableForStack(
+                classNames = lsposedChainStack,
+                workerProfileClass = workerProfile,
+                loginUtilClass = loginUtil,
+                hookedUiClass = "com.tencent.mm.ui.vk",
+            ),
+        )
+
+        val lsposedLoginUtilChain = sequenceOf(
+            "io.github.libxposed.service.XposedBridge",
+            "LSPHooker_abcdef",
+            "io.github.libxposed.api.XposedInterface\$Chain",
+            "com.tencent.mm.ui.vk",
+            "com.tencent.mm.ui.vk",
+            "wc1.h0",
+            "com.tencent.mm.plugin.account.ui.LoginUI",
+        )
+        assertTrue(
+            WeChatHooker.shouldSpoofFoldableForStack(
+                classNames = lsposedLoginUtilChain,
+                workerProfileClass = workerProfile,
+                loginUtilClass = loginUtil,
+                hookedUiClass = "com.tencent.mm.ui.vk",
+            ),
+        )
+    }
+
+    @Test
     fun spoofFallsBackToTrue_whenAnchorClassesMissing() {
         val unknownUiStack = sequenceOf("com.tencent.mm.ui.LauncherUI")
         assertTrue(WeChatHooker.shouldSpoofFoldableForStack(unknownUiStack, null, loginUtil))

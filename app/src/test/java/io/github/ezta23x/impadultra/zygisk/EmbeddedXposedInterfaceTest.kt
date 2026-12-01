@@ -24,12 +24,18 @@ class EmbeddedXposedInterfaceTest {
         companion object {
             @JvmStatic
             fun staticMethod(x: Int): String = "orig-$x"
+
+            @JvmStatic
+            fun failingOriginal(): String {
+                throw IllegalArgumentException("host invalid state")
+            }
         }
     }
 
     private class FakeHookBridge : IHookBridge {
         var lastCallback: IHookBridge.IMemberHookCallback? = null
         var originalCalled = false
+        var originalCallCount = 0
 
         override val hookBridgeName: String = "fake"
         override val frameworkName: String = "fake"
@@ -57,10 +63,15 @@ class EmbeddedXposedInterfaceTest {
 
         override fun invokeOriginalMethod(method: Method, thisObject: Any?, args: Array<Any?>): Any? {
             originalCalled = true
-            return if (java.lang.reflect.Modifier.isStatic(method.modifiers)) {
-                method.invoke(null, *args)
-            } else {
-                method.invoke(thisObject, *args)
+            originalCallCount++
+            return try {
+                if (java.lang.reflect.Modifier.isStatic(method.modifiers)) {
+                    method.invoke(null, *args)
+                } else {
+                    method.invoke(thisObject, *args)
+                }
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                throw e.targetException ?: e
             }
         }
 
@@ -121,5 +132,24 @@ class EmbeddedXposedInterfaceTest {
         assertNull(param.throwable)
         assertEquals("orig-42", param.result)
         assertTrue(bridge.originalCalled)
+    }
+
+    @Test
+    fun originalMethodException_propagatesOnceWithoutDoubleInvokeUnderProtective() {
+        val bridge = FakeHookBridge()
+        val xposed = EmbeddedXposedInterface(bridge)
+        val method = Target::class.java.getDeclaredMethod("failingOriginal")
+
+        xposed.hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept { chain -> chain.proceed() }
+
+        val param = TestHookParam(method, null, emptyArray())
+        bridge.lastCallback!!.beforeHookedMember(param)
+
+        assertEquals(1, bridge.originalCallCount)
+        assertNull(param.result)
+        assertTrue(param.throwable is IllegalArgumentException)
+        assertEquals("host invalid state", param.throwable?.message)
     }
 }

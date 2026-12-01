@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name" translatable="false">I\'m Pad Ultra</string>
-    <string name="module_desc">Tablet login for 11 apps with QQ anti-kick fix.</string>
+    <string name="module_desc">Tablet co-login for 11 apps (Zygisk mode recommended for QQ).</string>
 </resources>
