@@ -5,71 +5,71 @@
 [![Xposed API](https://img.shields.io/badge/Xposed-API%20101%20%2F%20Zygisk-orange.svg)](https://github.com/LSPosed/LSPosed)
 [![GitHub Release](https://img.shields.io/github/v/release/ezta23x/I-Am-Pad-Ultra?label=Release)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
 
-在手机端实现主流应用平板多端协同登录的 **Zygisk（首选） + LSPosed（兼容）** 双模式模块。
+在手机端开启 **QQ、微信、TIM、企业微信、钉钉、小红书、拼多多** 等 11 款应用平板多端协同登录的 **Zygisk（首选） + LSPosed（兼容）** 双模式模块。
 
 > [!IMPORTANT]
 > **强烈建议优先使用 Zygisk 模式（尤其是 QQ 用户）**：
-> 只要手机在 LSPosed 中勾选了 QQ，LSPosed 框架自身注入的 DEX 与 ART Hook 痕迹就无法彻底消除，腾讯安全检测依然可能触发下线风控。
-> **Zygisk 模式**会在进程 `fork` 最早期通过写时复制（COW）仅在 QQ 进程内修改系统属性并立即 `dlclose` 卸载自身——**零驻留、零 ART Hook、不改动全局系统属性**。
+> 在 LSPosed 中勾选 QQ 无法彻底消除框架自身的注入痕迹，仍可能触发掉线风控。
+> **Zygisk 模式**无需安装 LSPosed 即可独立工作：主流机型上对 QQ 仅在当前进程内无感修改平板属性后立即卸载模块本身（零驻留、零 Hook、不改全局系统属性），并可通过 KernelSU WebUI 自由开关各应用。
 
 ---
 
 ## 下载
 
-- **Zygisk 模块 ZIP（推荐，KernelSU / Magisk Zygisk 刷入）**：[从 GitHub Releases 下载最新 ZIP](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
+- **Zygisk 模块 ZIP（推荐，KernelSU / Magisk Zygisk 刷入）**：[前往 GitHub Releases 下载最新 ZIP](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
 - **LSPosed 模块 APK（免刷模块兼容版）**：[GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases)
 
 ## 运行模式对比
 
-| 模式 | 产物 | 适用环境 | QQ 稳定性 | 作用域管理 |
+| 模式 | 安装包 | 适用环境 | QQ 防风控表现 | 应用开关方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Zygisk 模式（推荐）** | `impad.ultra-zygisk-*.zip` | KernelSU (ZygiskNext / ReZygisk) / Magisk Zygisk | **极高（零 Hook COW + 立即 `dlclose`）** | KernelSU WebUI 图形开关（默认仅开 QQ）或编辑 `scope.conf` |
+| **Zygisk 模式（推荐）** | `impad.ultra-zygisk-*.zip` | KernelSU（ZygiskNext / ReZygisk）或 Magisk Zygisk | **极佳（主流机型零 Hook 无感生效后立即卸载）** | KernelSU WebUI 图形开关（默认仅开 QQ）或编辑 `scope.conf` |
 | **LSPosed 模式** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | 一般（受限于框架注入残留，不建议用于 QQ） | 在 LSPosed 管理器中勾选目标应用 |
 
 > [!CAUTION]
-> **切勿对同一应用同时启用 Zygisk 与 LSPosed 两套注入**。已在 Zygisk WebUI 开启的应用（如 QQ、微信），请在 LSPosed 中保持**取消勾选**。
+> **切勿对同一应用同时启用 Zygisk 与 LSPosed**。已在 Zygisk WebUI 中开启的应用（如 QQ、微信），请在 LSPosed 中保持**取消勾选**。
 
 ---
 
-## v1.5.1 更新亮点
+## 核心特性
 
-1. **全品牌手机 QQ 平板模式兼容**
-   - 小米 / Redmi / POCO、华为、荣耀、三星、联想、多数直板机及部分 vivo 机型在 Zygisk 下保持零 Hook、进程内修改属性后立即卸载；OPPO / 一加 / 真我及部分系统受限机型自动切至极简系统接口兜底，不再挑品牌。
-   - 仍强烈建议优先使用 **Zygisk 模式** 运行 QQ，LSPosed 模式因框架驻留无法消除风控。
-2. **修复 Zygisk 模式下微信平板识别与 UI 问题**
-   - 内置独立的 `xposed_api.dex` 并在 `preAppSpecialize` 完成加载与初始化，无需勾选 LSPosed 即可独立稳定运行。
-   - 保持对微信折叠屏判定的作用域隔离，聊天输入栏、屏幕密度及通话界面与原生手机完全一致。
-3. **KernelSU WebUI 精简清爽**
-   - 默认仅勾选 QQ，可按需在 KernelSU WebUI 独立开关 11 款支持应用并一键强行停止生效。
+- **全品牌手机 QQ 平板模式**：兼容小米 / Redmi / POCO、华为、荣耀、三星、OPPO / 一加 / 真我、vivo / iQOO、联想及原生类系统，不改手机型号、无需清除 QQ 数据。
+- **微信平板协同且界面零变形**：支持手机作为平板同时登录，聊天输入栏、字体大小与音视频通话界面均保持原生手机布局。
+- **KernelSU WebUI 简洁可控**：Zygisk 版默认仅开启 QQ；可随时在 WebUI 独立开关 11 款支持应用并一键强行停止生效，无需重启手机。
+- **子进程免打扰与防掉线优化**：未启用应用及微信、拼多多后台子进程在 Zygisk 原生层直接卸载跳过，兼顾稳定性与启动速度。
 
 ---
 
-## 支持应用
+## 支持应用（共 11 款）
 
-| 应用 | 包名 | 说明 |
+| 应用 | 包名 | 效果说明 |
 | :--- | :--- | :--- |
-| **QQ** | `com.tencent.mobileqq` | 支持全品牌 Android 手机（**强烈推荐 Zygisk 模式**，小米等机型零 Hook 立即卸载） |
-| **微信** | `com.tencent.mm` | 支持作为平板同时登录，聊天与通话界面无变形 |
-| **TIM** | `com.tencent.tim` | 小米平板 8 机型伪装 + `PadUtil` 布尔判定 + 模型缓存重置 |
-| **企业微信** | `com.tencent.wework` | `WeworkServiceImpl.isAndroidPad*` |
-| **钉钉** | `com.alibaba.android.rimet` | `isMultiLoginFoldableDevice` |
-| **小红书** | `com.xingin.xhs` | `DeviceInfoContainer` 平板设备标识与小米平板 8 型号 |
-| **拼多多** | `com.xunmeng.pinduoduo` | 主进程平板判定（Zygisk 子进程自动跳过） |
-| **国航之翼** | `com.airchina.wecompro` | `WwUtil.isPadJudge` |
-| **粤政易** | `com.zwfw.YueZhengYi` | `WwUtil.isPadJudge` |
-| **中建门户** | `com.cscec.portal` | `WwUtil.isPadJudge` |
-| **中电建** | `cn.powerchina.pact` | `WwUtil.isPadJudge` |
+| **QQ** | `com.tencent.mobileqq` | 开启平板协同在线模式，支持全品牌 Android 手机（**强烈推荐 Zygisk 模式**） |
+| **微信** | `com.tencent.mm` | 支持作为平板同时登录，聊天与通话界面保持原生手机布局 |
+| **TIM** | `com.tencent.tim` | 开启平板协同在线模式 |
+| **企业微信** | `com.tencent.wework` | 开启平板设备多端同时登录 |
+| **钉钉** | `com.alibaba.android.rimet` | 开启平板/折叠屏多端同时登录 |
+| **小红书** | `com.xingin.xhs` | 开启平板端协同登录适配 |
+| **拼多多** | `com.xunmeng.pinduoduo` | 仅在主进程开启平板模式判定，避免后台子进程异常掉线 |
+| **国航之翼** | `com.airchina.wecompro` | 开启政企客户端平板多端登录 |
+| **粤政易** | `com.zwfw.YueZhengYi` | 开启政企客户端平板多端登录 |
+| **中建门户** | `com.cscec.portal` | 开启政企客户端平板多端登录 |
+| **中电建** | `cn.powerchina.pact` | 开启政企客户端平板多端登录 |
 
 ---
 
 ## 使用说明
 
-1. **推荐方案（Zygisk 模式）**：
-   - 在 KernelSU / Magisk（需已开启 Zygisk / ZygiskNext / ReZygisk）中刷入 `impad.ultra-zygisk-*.zip` 并重启手机。
-   - 默认仅开启 **QQ**；如需启用微信或其他应用，在 KernelSU 打开本模块 **WebUI**（无 WebUI 环境下可直接编辑 `/data/adb/modules/impad_ultra_zygisk/scope.conf`），保存并强行停止对应应用即可生效。
-   - 若此前用 LSPosed 勾选过目标应用，请在 LSPosed 中取消勾选，并在 HMA（隐藏应用列表）中保持对目标应用隐藏相关环境。
-2. **兼容方案（LSPosed 模式）**：
-   - 安装 `impad.ultra-*-release.apk`，在 LSPosed 中启用模块并仅勾选需要的应用（**不推荐用于 QQ**），强行停止目标应用后使用。
+### 1. Zygisk 模式（推荐）
+1. 确保手机已在 KernelSU（安装 ZygiskNext / ReZygisk）或 Magisk 设置中启用 **Zygisk**。
+2. 刷入 `impad.ultra-zygisk-*.zip` 并重启手机。
+3. 模块默认仅开启 **QQ**；如需开启微信或其他应用，在 KernelSU 中打开本模块的 **WebUI** 勾选对应应用，点击 **「保存并强行停止生效」** 即可（无 WebUI 环境也可直接编辑 `/data/adb/modules/impad_ultra_zygisk/scope.conf`，每行一个包名，保存后强行停止对应应用）。
+4. 若此前在 LSPosed 中勾选过相同应用，请务必在 LSPosed 中取消勾选，并在隐藏应用列表（HMA）等工具中保持正常的环境隐藏配置。
+
+### 2. LSPosed 模式（兼容）
+1. 安装 `impad.ultra-*-release.apk`，在 LSPosed 管理器中启用本模块。
+2. 仅勾选需要开启平板模式的应用（**QQ 用户建议改用上面的 Zygisk 模式**）。
+3. 强行停止目标应用后重新打开即可生效。
 
 ---
 
@@ -87,13 +87,13 @@
   -PreleaseKeyPassword=<key-password>
 ```
 
-Zygisk 模块 native 编译与 ZIP 打包参见 [impad-zygisk/README.md](impad-zygisk/README.md)。
+Zygisk 模块架构说明、Rust 原生编译与 ZIP 打包步骤参见 [impad-zygisk/README.md](impad-zygisk/README.md)。
 
 ## 致谢与协议
 
 - [Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad) — 初代多应用架构基础
-- [SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad) — 多宿主扩展与 Zygisk 移植架构
+- [SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad) — 多宿主扩展与 Zygisk 移植架构参考
 - [NKU100/ImPad](https://github.com/NKU100/ImPad) — 枚举校验与原子挂钩思路参考
-- [roro2239/TabletHook](https://github.com/roro2239/TabletHook) — 拼多多与微信 `inTabletEnv` 适配参考
+- [roro2239/TabletHook](https://github.com/roro2239/TabletHook) — 拼多多与微信平板判定思路参考
 
 本项目遵循 [GPL-3.0](LICENSE) 开源协议，仅供学习与技术研究。
