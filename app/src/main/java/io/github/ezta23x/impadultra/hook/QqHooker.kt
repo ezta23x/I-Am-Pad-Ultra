@@ -5,15 +5,13 @@ import android.util.Log
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
-import io.github.ezta23x.impadultra.core.ZygiskRuntimeInfo
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * LSPosed fallback QQ adapter for `1.4.2-pre`:
+ * LSPosed fallback QQ adapter for `1.5.0`:
  * - Leaves `PadUtil`, `QFixApplicationImpl`, `Build`, `Settings`, `Pandora`, and `DexKit` untouched.
  * - Hooks ONLY `android.os.SystemProperties` for `ro.build.characteristics` and
  *   `persist.sys.muiltdisplay_type` across non-isolated `com.tencent.mobileqq` processes.
@@ -127,32 +125,9 @@ internal class QqHooker : AppHooker {
     }
 
     private fun cleanupQqLegacyTraces(param: XposedModuleInterface.PackageReadyParam) {
-        runCatching {
-            val dataDir = param.applicationInfo.dataDir?.takeIf { it.isNotBlank() } ?: return
-            val root = File(dataDir)
-            val codeCache = File(root, "code_cache")
-            val sharedPrefs = File(root, "shared_prefs")
-
-            File(codeCache, ".oat_rt_prop.so").takeIf { it.exists() }?.delete()
-            File(codeCache, DexMethodCache.CACHE_FILE_NAME).takeIf { it.exists() }?.delete()
-            listOf(
-                "IAMPAD_dexkit.xml",
-                "IAMPAD_dexkit.bak",
-                "IM_PAD_ULTRA_dexkit.xml",
-                "IM_PAD_ULTRA_dexkit.bak",
-            ).forEach { name ->
-                File(sharedPrefs, name).takeIf { it.exists() }?.delete()
-            }
-            File(root, "files/impad").takeIf { it.exists() }?.deleteRecursively()
-
-            if (ZygiskRuntimeInfo.apkPath == null) {
-                File(codeCache, ".oat_rt_jni.so").takeIf { it.exists() }?.delete()
-                File(root, "files/mmkv").listFiles()?.forEach { file ->
-                    if (file.name.startsWith(".mmkv_rt_")) {
-                        file.delete()
-                    }
-                }
-            }
-        }
+        DexMethodCache.cleanupLegacyTraces(
+            dataDir = param.applicationInfo.dataDir,
+            removeMethodCache = true,
+        )
     }
 }

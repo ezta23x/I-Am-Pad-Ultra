@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Zygisk JVM entry point (impadultra edition).
  *
  * Called from Rust postAppSpecialize:
- *   ZygiskEntry.init(processName, dataDir, apkPath)
+ *   ZygiskEntry.init(processName, dexKitRegistered)
  */
 @Keep
 object ZygiskEntry {
@@ -41,25 +41,17 @@ object ZygiskEntry {
         "com.xunmeng.pinduoduo",
     )
 
-    private fun java.lang.reflect.AccessibleObject.makeAccessibleCompat() {
-        if (!isAccessible) {
-            @Suppress("DEPRECATION")
-            runCatching { isAccessible = true }
-        }
-    }
-
     @JvmStatic
     @Keep
     fun init(
         processName: String,
-        dataDir: String,
-        apkPath: String,
+        dexKitRegistered: Boolean,
     ) {
         synchronized(entryLock) {
             if (moduleStarted.get()) return
 
             try {
-                Log.i(TAG, "init process=$processName apk=$apkPath dataDir=$dataDir")
+                Log.i(TAG, "init process=$processName dexKitRegistered=$dexKitRegistered")
 
                 val targetRoot = processName.substringBefore(':')
                 if (targetRoot !in supportedRoots) {
@@ -68,8 +60,7 @@ object ZygiskEntry {
                 }
 
                 ZygiskRuntimeInfo.processName = processName
-                ZygiskRuntimeInfo.dataDir = dataDir
-                ZygiskRuntimeInfo.apkPath = apkPath
+                ZygiskRuntimeInfo.dexKitRegistered = dexKitRegistered
 
                 check(nativeInitialize()) { "failed to init ART hook runtime" }
 

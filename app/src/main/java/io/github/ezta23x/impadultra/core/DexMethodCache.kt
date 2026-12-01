@@ -39,6 +39,7 @@ internal class DexMethodCache private constructor(
         internal const val CACHE_FILE_NAME = ".oat_profile_meta"
         private const val KEY_FINGERPRINT = "_fp"
         internal const val EMPTY_LIST_SENTINEL = "_empty_"
+        internal const val OPTIONAL_ABSENT_SENTINEL = "_absent_"
 
         internal fun encodeExecutableDescriptors(descriptors: List<String>): String =
             if (descriptors.isEmpty()) EMPTY_LIST_SENTINEL else descriptors.joinToString("|")
@@ -59,11 +60,21 @@ internal class DexMethodCache private constructor(
             logger = logger,
         )
 
-        private fun cleanupLegacyTraces(context: Context) {
+        internal fun cleanupLegacyTraces(dataDir: String?, removeMethodCache: Boolean = false) {
             runCatching {
-                val dataDir = context.applicationInfo?.dataDir?.takeIf { it.isNotBlank() } ?: return
-                val root = File(dataDir)
+                val dir = dataDir?.takeIf { it.isNotBlank() } ?: return
+                val root = File(dir)
+                val codeCache = File(root, "code_cache")
                 val sharedPrefs = File(root, "shared_prefs")
+
+                if (removeMethodCache) {
+                    File(codeCache, CACHE_FILE_NAME).takeIf { it.exists() }?.delete()
+                }
+                codeCache.listFiles()?.forEach { file ->
+                    if (file.name.startsWith(".oat_rt_")) {
+                        file.delete()
+                    }
+                }
                 listOf(
                     "IAMPAD_dexkit.xml",
                     "IAMPAD_dexkit.bak",
@@ -73,15 +84,18 @@ internal class DexMethodCache private constructor(
                     File(sharedPrefs, name).takeIf { it.exists() }?.delete()
                 }
                 File(root, "files/impad").takeIf { it.exists() }?.deleteRecursively()
-                if (ZygiskRuntimeInfo.apkPath == null) {
-                    val mmkvDir = File(root, "files/mmkv")
-                    mmkvDir.listFiles()?.forEach { f ->
+                if (ZygiskRuntimeInfo.processName == null) {
+                    File(root, "files/mmkv").listFiles()?.forEach { f ->
                         if (f.name.startsWith(".mmkv_rt_")) {
                             f.delete()
                         }
                     }
                 }
             }
+        }
+
+        private fun cleanupLegacyTraces(context: Context) {
+            cleanupLegacyTraces(context.applicationInfo?.dataDir, removeMethodCache = false)
         }
 
         private fun resolveCodeCacheDir(context: Context): File? = runCatching {
@@ -210,17 +224,22 @@ internal class DexMethodCache private constructor(
 
     internal data class ResolvedHooks(
         val methods: Map<String, Method>,
+        val optionalMethods: Map<String, Method?>,
         val callers: List<Executable>,
     )
 
     /**
-     * Resolves target [finders] together with their direct Dex call sites (`callers`),
-     * caching both in `.oat_profile_meta` under a single [DexKitBridge] session on cache miss.
+     * Resolves required [finders] and [optionalFinders] together with their filtered direct
+     * Dex call sites (`callers`), caching both in `.oat_profile_meta` under a single
+     * [DexKitBridge] session on cache miss.
      */
     fun findOrLoadAllWithCallers(
         classLoader: ClassLoader,
         callersCacheKey: String,
         finders: Map<String, DexKitBridge.() -> DexMethod>,
+        optionalFinders: Map<String, DexKitBridge.() -> DexMethod?> = emptyMap(),
+        callerFilter: (targetKey: String, callerClassName: String, optionalMethods: Map<String, Method?>) -> Boolean =
+            { _, _, _ -> true },
     ): ResolvedHooks = synchronized(lock) {
         ensureLoaded()
         val resolved = LinkedHashMap<String, Method>(finders.size)
@@ -233,13 +252,31 @@ internal class DexMethodCache private constructor(
                 missing[key] = finder
             }
         }
-        val cachedCallers = if (missing.isEmpty()) {
+
+        val resolvedOptional = LinkedHashMap<String, Method?>(optionalFinders.size)
+        val missingOptional = LinkedHashMap<String, DexKitBridge.() -> DexMethod?>()
+        for ((key, finder) in optionalFinders) {
+            when (val raw = props.getProperty(key)?.trim()) {
+                null, "" -> missingOptional[key] = finder
+                OPTIONAL_ABSENT_SENTINEL -> resolvedOptional[key] = null
+                else -> {
+                    val cached = loadCachedMethod(key, classLoader)
+                    if (cached != null) {
+                        resolvedOptional[key] = cached
+                    } else {
+                        missingOptional[key] = finder
+                    }
+                }
+            }
+        }
+
+        val cachedCallers = if (missing.isEmpty() && missingOptional.isEmpty()) {
             loadCachedCallers(callersCacheKey, classLoader)
         } else {
             null
         }
-        if (missing.isEmpty() && cachedCallers != null) {
-            return ResolvedHooks(resolved, cachedCallers)
+        if (missing.isEmpty() && missingOptional.isEmpty() && cachedCallers != null) {
+            return ResolvedHooks(resolved, resolvedOptional, cachedCallers)
         }
 
         DexKitLoader.ensureLoaded()
@@ -252,15 +289,33 @@ internal class DexMethodCache private constructor(
             for ((key, dexMethod) in newlyFound) {
                 newlyResolved[key] = dexMethod.getMethodInstance(classLoader)
             }
+
+            val newlyFoundOptional = LinkedHashMap<String, DexMethod?>(missingOptional.size)
+            val newlyResolvedOptional = LinkedHashMap<String, Method?>(missingOptional.size)
+            for ((key, finder) in missingOptional) {
+                val dexMethod = runCatching { bridge.finder() }.getOrNull()
+                newlyFoundOptional[key] = dexMethod
+                newlyResolvedOptional[key] = dexMethod?.let { dm ->
+                    runCatching { dm.getMethodInstance(classLoader) }.getOrNull()
+                }
+            }
+
             val allTargetMethods = LinkedHashMap<String, Method>(resolved.size + newlyResolved.size)
             allTargetMethods.putAll(resolved)
             allTargetMethods.putAll(newlyResolved)
 
+            val allOptionalMethods = LinkedHashMap<String, Method?>(
+                resolvedOptional.size + newlyResolvedOptional.size,
+            )
+            allOptionalMethods.putAll(resolvedOptional)
+            allOptionalMethods.putAll(newlyResolvedOptional)
+
             val callerExecutables = LinkedHashMap<String, Executable>()
-            for (targetMethod in allTargetMethods.values) {
+            for ((targetKey, targetMethod) in allTargetMethods) {
                 val callers = bridge.getMethodData(targetMethod)?.callers.orEmpty()
                 for (callerData in callers) {
                     if (!callerData.isMethod && !callerData.isConstructor) continue
+                    if (!callerFilter(targetKey, callerData.className, allOptionalMethods)) continue
                     val serialized = callerData.toDexMethod().serialize()
                     if (callerExecutables.containsKey(serialized)) continue
                     val exec: Executable? = runCatching {
@@ -281,12 +336,17 @@ internal class DexMethodCache private constructor(
                 props.setProperty(key, dexMethod.serialize())
                 logger(Log.DEBUG, TAG, "Resolved [$key]: $method")
             }
+            for ((key, dexMethod) in newlyFoundOptional) {
+                val method = newlyResolvedOptional[key]
+                props.setProperty(key, if (method != null && dexMethod != null) dexMethod.serialize() else OPTIONAL_ABSENT_SENTINEL)
+                logger(Log.DEBUG, TAG, "Resolved optional [$key]: $method")
+            }
             props.setProperty(
                 callersCacheKey,
                 encodeExecutableDescriptors(callerExecutables.keys.toList()),
             )
             flushProps()
-            return ResolvedHooks(allTargetMethods, callerExecutables.values.toList())
+            return ResolvedHooks(allTargetMethods, allOptionalMethods, callerExecutables.values.toList())
         }
     }
 

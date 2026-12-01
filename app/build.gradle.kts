@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.ezta23x.impadultra"
         minSdk = 27
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.4.2-pre"
+        versionCode = 25
+        versionName = "1.5.0"
     }
 
     val releaseStorePath = System.getenv("ANDROID_KEYSTORE_FILE")

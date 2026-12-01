@@ -61,4 +61,17 @@ class DexMethodCacheTest {
         assertEquals(emptyList<String>(), DexMethodCache.decodeExecutableDescriptors(emptyEncoded))
         assertNull(DexMethodCache.decodeExecutableDescriptors(""))
     }
+
+    @Test
+    fun optionalAbsentSentinel_persistsUntilFingerprintChange() {
+        val cacheDir = tempFolder.newFolder("code_cache_opt")
+        val cacheV1 = DexMethodCache.forTesting(cacheDir, "200_1000_25")
+        cacheV1.putRaw("m_w3", DexMethodCache.OPTIONAL_ABSENT_SENTINEL)
+
+        val reloaded = DexMethodCache.forTesting(cacheDir, "200_1000_25")
+        assertEquals(DexMethodCache.OPTIONAL_ABSENT_SENTINEL, reloaded.getRaw("m_w3"))
+
+        val invalidated = DexMethodCache.forTesting(cacheDir, "201_2000_25")
+        assertNull(invalidated.getRaw("m_w3"))
+    }
 }

@@ -1,3 +1,4 @@
 -dontwarn java.lang.reflect.AnnotatedType
 -keep class io.github.ezta23x.impadultra.** { *; }
+-keep class org.luckypray.dexkit.** { native <methods>; }
 -dontobfuscate

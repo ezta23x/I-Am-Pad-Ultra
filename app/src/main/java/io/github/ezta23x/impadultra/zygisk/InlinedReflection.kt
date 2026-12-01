@@ -25,7 +25,6 @@ inline val BLong: Class<Long> get() = Long::class.javaObjectType
 inline val BFloat: Class<Float> get() = Float::class.javaObjectType
 inline val BDouble: Class<Double> get() = Double::class.javaObjectType
 inline val BChar: Class<Char> get() = Char::class.javaObjectType
-inline val BString: Class<String> get() = String::class.java
 
 // ── Inlined reflection helpers ────────────────────────────────────────────
 

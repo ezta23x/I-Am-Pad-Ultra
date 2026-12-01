@@ -6,6 +6,7 @@ import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hookToReturn
+import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
@@ -19,6 +20,50 @@ internal class WeChatHooker : AppHooker {
 
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.WeChat"
+        private const val CALLERS_CACHE_KEY = "m_wc2"
+        private const val STACK_INSPECT_DEPTH = 4
+
+        private val HOOK_FRAME_PREFIXES = listOf(
+            "io.github.ezta23x.impadultra.",
+            "de.robv.android.xposed.",
+            "org.lsposed.",
+            "LSPHooker_",
+            "java.lang.reflect.",
+            "java.lang.Thread",
+            "java.lang.Throwable",
+            "dalvik.system.",
+        )
+
+        private val PAD_AUTH_PREFIXES = listOf(
+            "com.tencent.mm.plugin.account.",
+            "com.tencent.mm.plugin.login_exdevice.",
+            "com.tencent.mm.plugin.setting.ui.setting.SettingsSwitchAccount",
+        )
+
+        internal fun isPadAuthCallerClass(
+            className: String,
+            workerProfileClass: String?,
+            loginUtilClass: String?,
+        ): Boolean {
+            if (className.isBlank()) return false
+            if (className == workerProfileClass || className == loginUtilClass) return true
+            return PAD_AUTH_PREFIXES.any { className.startsWith(it) }
+        }
+
+        internal fun shouldSpoofFoldableForStack(
+            classNames: Sequence<String>,
+            workerProfileClass: String?,
+            loginUtilClass: String?,
+        ): Boolean {
+            // Safe fallback on unfamiliar WeChat versions where anchor classes could not be resolved.
+            if (workerProfileClass == null || loginUtilClass == null) {
+                return true
+            }
+            return classNames
+                .filter { name -> HOOK_FRAME_PREFIXES.none { name.startsWith(it) } }
+                .take(STACK_INSPECT_DEPTH)
+                .any { isPadAuthCallerClass(it, workerProfileClass, loginUtilClass) }
+        }
     }
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
@@ -87,11 +132,70 @@ internal class WeChatHooker : AppHooker {
                         }.single().toDexMethod()
                     },
                 )
-                val resolved = cache.findOrLoadAllWithCallers(classLoader, "m_wc", finders)
+
+                val optionalFinders = linkedMapOf<String, DexKitBridge.() -> DexMethod?>(
+                    "m_w3" to {
+                        findMethod {
+                            searchPackages("com.tencent.mm.app")
+                            matcher {
+                                modifiers(Modifier.PUBLIC or Modifier.STATIC)
+                                paramCount(1)
+                                paramTypes(Int::class.javaPrimitiveType!!)
+                                returnType(Void.TYPE)
+                                usingStrings("pad-android-", "reset DEVICE_TYPE: %s")
+                            }
+                        }.singleOrNull()?.toDexMethod()
+                    },
+                    "m_w4" to {
+                        findMethod {
+                            excludePackages("android", "androidx", "com")
+                            matcher {
+                                modifiers(Modifier.PUBLIC or Modifier.STATIC)
+                                paramCount(2)
+                                returnType(Void.TYPE)
+                                usingStrings("loginAsOtherDeviceBtn", "aspad")
+                            }
+                        }.singleOrNull()?.toDexMethod()
+                    },
+                )
+
+                val resolved = cache.findOrLoadAllWithCallers(
+                    classLoader = classLoader,
+                    callersCacheKey = CALLERS_CACHE_KEY,
+                    finders = finders,
+                    optionalFinders = optionalFinders,
+                    callerFilter = { key, callerCls, opt ->
+                        if (key == "m_w1") {
+                            true
+                        } else {
+                            val wpCls = opt["m_w3"]?.declaringClass?.name
+                            val luCls = opt["m_w4"]?.declaringClass?.name
+                            wpCls == null || luCls == null || isPadAuthCallerClass(callerCls, wpCls, luCls)
+                        }
+                    },
+                )
+
                 val checkLoginAsPad = resolved.methods.getValue("m_w1")
                 val isFoldableOrTablet = resolved.methods.getValue("m_w2")
+                val workerProfileClass = resolved.optionalMethods["m_w3"]?.declaringClass?.name
+                val loginUtilClass = resolved.optionalMethods["m_w4"]?.declaringClass?.name
+
                 module.hookToReturn(checkLoginAsPad, true, protective = true)
-                module.hookToReturn(isFoldableOrTablet, true, protective = true)
+                if (workerProfileClass != null && loginUtilClass != null) {
+                    module.hook(isFoldableOrTablet)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            val frames = Throwable().stackTrace.asSequence().map { it.className }
+                            if (shouldSpoofFoldableForStack(frames, workerProfileClass, loginUtilClass)) {
+                                true
+                            } else {
+                                chain.proceed()
+                            }
+                        }
+                } else {
+                    module.hookToReturn(isFoldableOrTablet, true, protective = true)
+                }
+
                 var deoptimized = 0
                 for (caller in resolved.callers) {
                     if (runCatching { module.deoptimize(caller) }.getOrDefault(false)) {
@@ -101,7 +205,8 @@ internal class WeChatHooker : AppHooker {
                 module.log(
                     Log.INFO,
                     TAG,
-                    "WeChat hooked m_w1/m_w2 (deoptimized=$deoptimized/${resolved.callers.size})",
+                    "WeChat hooked m_w1/m_w2 (scoped=${workerProfileClass != null && loginUtilClass != null}, " +
+                        "deoptimized=$deoptimized/${resolved.callers.size})",
                 )
             }.onFailure {
                 module.log(Log.ERROR, TAG, "WeChat atomic pad hook skipped: ${it.message}")

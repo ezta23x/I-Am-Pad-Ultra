@@ -19,7 +19,7 @@ SONAME=impad_zygisk
 MODULE_ID=impad_ultra_zygisk
 MODULE_NAME="I'm Pad Ultra (Zygisk)"
 AUTHOR="ezta23x"
-DESCRIPTION="I'm Pad Ultra — Zygisk mode. 默认仅对 QQ 启用零 Hook 平板属性，可在 KernelSU WebUI 按应用独立开关 11 宿主。"
+DESCRIPTION="I'm Pad Ultra — Zygisk mode. QQ 零 Hook 防风控 + 微信(含 Google Play 版)/多应用平板协同，支持 KernelSU WebUI 独立开关。"
 
 VERSION_CODE=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)
 DEFAULT_VER=$(grep -E 'versionName\s*=' "$ROOT/app/build.gradle.kts" | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
@@ -51,10 +51,8 @@ MODULE_ID="$MODULE_ID" MODULE_NAME="$MODULE_NAME" VERSION_NAME="$VERSION_NAME" V
   "$work/module.prop"
 
 echo "[3/7] 替换脚本占位符 (@DEBUG@/@SONAME@/@SUPPORTED_ABIS@)"
-for f in customize.sh post-fs-data.sh service.sh; do
-  SONAME="$SONAME" perl -pi -e 's/\@DEBUG\@/false/g; s/\@SONAME\@/$ENV{SONAME}/g; s/\@SUPPORTED_ABIS\@/arm arm64/g;' \
-    "$work/$f"
-done
+SONAME="$SONAME" perl -pi -e 's/\@DEBUG\@/false/g; s/\@SONAME\@/$ENV{SONAME}/g; s/\@SUPPORTED_ABIS\@/arm arm64/g;' \
+  "$work/customize.sh"
 
 echo "[4/7] 复制 native .so"
 mkdir -p "$work/lib/arm64-v8a" "$work/lib/armeabi-v7a"

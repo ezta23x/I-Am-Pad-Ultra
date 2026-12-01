@@ -47,16 +47,13 @@ if [ ! -f "$TMPDIR/verify.sh" ]; then
   abort    "*********************************************************"
 fi
 . "$TMPDIR/verify.sh"
-extract "$ZIPFILE" 'customize.sh'  "$TMPDIR/.vunzip"
-extract "$ZIPFILE" 'verify.sh'     "$TMPDIR/.vunzip"
-extract "$ZIPFILE" 'sepolicy.rule' "$TMPDIR"
+extract "$ZIPFILE" 'customize.sh' "$TMPDIR/.vunzip"
+extract "$ZIPFILE" 'verify.sh'    "$TMPDIR/.vunzip"
 
 ui_print "- Extracting module files"
-extract "$ZIPFILE" 'module.prop'     "$MODPATH"
-extract "$ZIPFILE" 'post-fs-data.sh' "$MODPATH"
-extract "$ZIPFILE" 'service.sh'      "$MODPATH"
-extract "$ZIPFILE" 'uninstall.sh'    "$MODPATH"
-mv "$TMPDIR/sepolicy.rule" "$MODPATH"
+extract "$ZIPFILE" 'module.prop'  "$MODPATH"
+extract "$ZIPFILE" 'uninstall.sh' "$MODPATH"
+rm -f "$MODPATH/post-fs-data.sh" "$MODPATH/service.sh" "$MODPATH/sepolicy.rule"
 
 HAS32BIT=false
 if [ -n "$(getprop ro.product.cpu.abilist32)" ] || [ -n "$(getprop ro.system.product.cpu.abilist32)" ]; then
@@ -82,16 +79,14 @@ else
   abort "! Unsupported platform: $ARCH"
 fi
 
-# Extract each APK, then derive the DEX payload required by the
-# InMemoryDexClassLoader bootstrap. Keeping DEX only inside the APK avoids
-# storing the same bytes twice in the module ZIP.
-extract_payload_dex() {
+# Extract DEX + native DexKit payload once during module install so Zygisk loads
+# directly via opened module-dir FDs without writing .so/.dex files into app code_cache.
+extract_payload_assets() {
   payload_apk=$1
   installed_payload_dir=$2
 
-  # A hot update may replace an APK with fewer DEX files. Remove all derived
-  # files first so a stale classesN.dex cannot remain loadable.
-  rm -f "$installed_payload_dir"/classes*.dex "$installed_payload_dir/dex.list"
+  rm -f "$installed_payload_dir"/classes*.dex "$installed_payload_dir/dex.list" \
+    "$installed_payload_dir"/libdexkit*.so
   unzip -o "$payload_apk" 'classes*.dex' -d "$installed_payload_dir" >&2 ||
     abort "! Unable to extract DEX payload from $payload_apk"
 
@@ -137,12 +132,28 @@ extract_payload_dex() {
       abort "! Unable to write DEX list for $payload_apk"
     dex_number=$((dex_number + 1))
   done
+
+  if [ "$ARCH" = "arm64" ]; then
+    unzip -oj "$payload_apk" 'lib/arm64-v8a/libdexkit.so' -d "$installed_payload_dir" >&2 ||
+      abort "! Unable to extract arm64 libdexkit.so"
+    mv "$installed_payload_dir/libdexkit.so" "$installed_payload_dir/libdexkit64.so"
+    if [ "$HAS32BIT" = true ]; then
+      unzip -oj "$payload_apk" 'lib/armeabi-v7a/libdexkit.so' -d "$installed_payload_dir" >&2 ||
+        abort "! Unable to extract arm32 libdexkit.so"
+      mv "$installed_payload_dir/libdexkit.so" "$installed_payload_dir/libdexkit32.so"
+    fi
+  elif [ "$ARCH" = "arm" ]; then
+    unzip -oj "$payload_apk" 'lib/armeabi-v7a/libdexkit.so' -d "$installed_payload_dir" >&2 ||
+      abort "! Unable to extract arm32 libdexkit.so"
+    mv "$installed_payload_dir/libdexkit.so" "$installed_payload_dir/libdexkit32.so"
+  fi
 }
 
 ui_print "- Extracting impad payload"
 mkdir -p "$MODPATH/payload"
 extract "$ZIPFILE" "payload/impad.apk" "$MODPATH"
-extract_payload_dex "$MODPATH/payload/impad.apk" "$MODPATH/payload"
+extract_payload_assets "$MODPATH/payload/impad.apk" "$MODPATH/payload"
+rm -f "$MODPATH/payload/impad.apk"
 ui_print "  impad payload installed to $MODPATH/payload"
 
 ui_print "- Extracting WebUI"
@@ -168,21 +179,22 @@ chmod 0644 "$PERSIST_SCOPE" 2>/dev/null || true
 
 CLEANED_SCOPE=$(tr -d '\r' < "$MODPATH/scope.conf" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.wework com.alibaba.android.rimet com.airchina.wecompro com.zwfw.YueZhengYi cn.powerchina.pact com.cscec.portal com.xingin.xhs com.xunmeng.pinduoduo; do
-  if ! printf '%s\n' "$CLEANED_SCOPE" | grep -qx "$pkg"; then
-    for cdir in /data/user/*/"$pkg"/code_cache; do
-      [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_* "$cdir"/.oat_profile_meta
-    done
-  fi
+  for cdir in /data/user/*/"$pkg"/code_cache; do
+    [ -d "$cdir" ] || continue
+    rm -f "$cdir"/.oat_rt_*
+    if ! printf '%s\n' "$CLEANED_SCOPE" | grep -qx "$pkg"; then
+      rm -f "$cdir"/.oat_profile_meta
+    fi
+  done
 done
 
 ui_print "- Setting permissions"
 set_perm_recursive "$MODPATH/zygisk" 0 0 0755 0644
 set_perm_recursive "$MODPATH/payload" 0 0 0755 0644
+chcon -R u:object_r:system_file:s0 "$MODPATH/payload" 2>/dev/null || true
 set_perm "$MODPATH/scope.conf" 0 0 0644
 chcon u:object_r:system_file:s0 "$MODPATH/scope.conf" 2>/dev/null || true
 set_perm "$MODPATH/module.prop" 0 0 0644
-set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
-set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 
 # KernelSU assigns the WebUI directory's mode and SELinux context itself.

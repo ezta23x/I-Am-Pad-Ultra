@@ -110,8 +110,6 @@ class ArtHookBridge : IHookBridge {
         return if (targetArt == 0L) false else nativeDeoptimizeMethod(targetArt)
     }
 
-    internal fun hideLoadedModuleLibraries(): Boolean = nativeHideLoadedModuleLibraries()
-
     override fun invokeOriginalMethod(method: Method, thisObject: Any?, args: Array<Any?>): Any? =
         ArtHookBridgeRuntime.invokeOriginal(method, thisObject, args)
 
@@ -399,7 +397,6 @@ class ArtHookBridge : IHookBridge {
         @JvmStatic private external fun nativeUnhookMethod(targetArt: Long, backupArt: Long): Int
         @JvmStatic private external fun nativeTrustDexFile(dexFile: DexFile): Boolean
         @JvmStatic private external fun nativeAllocateInstance(clazz: Class<*>): Any
-        @JvmStatic private external fun nativeHideLoadedModuleLibraries(): Boolean
         @JvmStatic private external fun nativeDeoptimizeMethod(targetArt: Long): Boolean
     }
 
