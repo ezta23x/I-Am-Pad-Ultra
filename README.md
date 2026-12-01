@@ -36,8 +36,8 @@
 1. **全品牌手机 QQ 平板模式兼容**
    - 小米 / Redmi / POCO、华为、荣耀、三星、联想、多数直板机及部分 vivo 机型在 Zygisk 下保持零 Hook、进程内修改属性后立即卸载；OPPO / 一加 / 真我及部分系统受限机型自动切至极简系统接口兜底，不再挑品牌。
    - 仍强烈建议优先使用 **Zygisk 模式** 运行 QQ，LSPosed 模式因框架驻留无法消除风控。
-2. **修复 Zygisk 微信（国内版 & Google Play 版）识别与 UI 问题**
-   - 内置独立的 `xposed_api.dex` 并在 `preAppSpecialize` 完成加载与初始化，解决 Play 版等未勾选 LSPosed 环境找不到接口类或受沙盒隔离限制的问题。
+2. **修复 Zygisk 模式下微信平板识别与 UI 问题**
+   - 内置独立的 `xposed_api.dex` 并在 `preAppSpecialize` 完成加载与初始化，无需勾选 LSPosed 即可独立稳定运行。
    - 保持对微信折叠屏判定的作用域隔离，聊天输入栏、屏幕密度及通话界面与原生手机完全一致。
 3. **KernelSU WebUI 精简清爽**
    - 默认仅勾选 QQ，可按需在 KernelSU WebUI 独立开关 11 款支持应用并一键强行停止生效。
@@ -49,7 +49,7 @@
 | 应用 | 包名 | 说明 |
 | :--- | :--- | :--- |
 | **QQ** | `com.tencent.mobileqq` | 支持全品牌 Android 手机（**强烈推荐 Zygisk 模式**，小米等机型零 Hook 立即卸载） |
-| **微信** | `com.tencent.mm` | 支持国内版与 Google Play 版平板同时登录，聊天 UI 无变形 |
+| **微信** | `com.tencent.mm` | 支持作为平板同时登录，聊天与通话界面无变形 |
 | **TIM** | `com.tencent.tim` | 小米平板 8 机型伪装 + `PadUtil` 布尔判定 + 模型缓存重置 |
 | **企业微信** | `com.tencent.wework` | `WeworkServiceImpl.isAndroidPad*` |
 | **钉钉** | `com.alibaba.android.rimet` | `isMultiLoginFoldableDevice` |
@@ -66,7 +66,7 @@
 
 1. **推荐方案（Zygisk 模式）**：
    - 在 KernelSU / Magisk（需已开启 Zygisk / ZygiskNext / ReZygisk）中刷入 `impad.ultra-zygisk-*.zip` 并重启手机。
-   - 默认仅开启 **QQ**；如需启用微信（含 Google Play 版）或其他应用，在 KernelSU 打开本模块 **WebUI**（无 WebUI 环境下可直接编辑 `/data/adb/modules/impad_ultra_zygisk/scope.conf`），保存并强行停止对应应用即可生效。
+   - 默认仅开启 **QQ**；如需启用微信或其他应用，在 KernelSU 打开本模块 **WebUI**（无 WebUI 环境下可直接编辑 `/data/adb/modules/impad_ultra_zygisk/scope.conf`），保存并强行停止对应应用即可生效。
    - 若此前用 LSPosed 勾选过目标应用，请在 LSPosed 中取消勾选，并在 HMA（隐藏应用列表）中保持对目标应用隐藏相关环境。
 2. **兼容方案（LSPosed 模式）**：
    - 安装 `impad.ultra-*-release.apk`，在 LSPosed 中启用模块并仅勾选需要的应用（**不推荐用于 QQ**），强行停止目标应用后使用。

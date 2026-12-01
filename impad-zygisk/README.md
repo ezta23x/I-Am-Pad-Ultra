@@ -7,7 +7,7 @@ I'm Pad Ultra（`io.github.ezta23x.impadultra`）的 Zygisk 免框架模块，�
 1. **`preAppSpecialize` 前置处理与全品牌 QQ 兼容**：
    - 校验包名白名单、隔离沙盒 UID 与 `/data/adb/modules/impad_ultra_zygisk/scope.conf`。未勾选应用直接 `DLCLOSE_MODULE_LIBRARY` 卸载。
    - 对 `com.tencent.mobileqq*` 优先使用零 Hook 进程内属性页 COW（`ro.build.characteristics`、`persist.sys.muiltdisplay_type`、`ro.config.zui.devicetype`、`ro.vivo.device.type`）后立即 `dlclose`；对 OPPO / 一加 / 真我或属性槽位受限 ROM 自动回退至极简系统接口适配器。
-   - 对非零 Hook 宿主直接在 `preAppSpecialize` 完成 `xposed_api.dex` / `classes*.dex` 内存加载、`libdexkit*.so` `memfd` 加载及 ART 跳板池初始化，彻底兼容 Google Play 版微信（`targetSdkVersion = 35`）在未勾选 LSPosed 环境下的独立运行。
+   - 对非零 Hook 宿主直接在 `preAppSpecialize` 完成 `xposed_api.dex` / `classes*.dex` 内存加载、`libdexkit*.so` `memfd` 加载及 ART 跳板池初始化，支持微信等应用在未勾选 LSPosed 环境下独立稳定运行。
 2. **`postAppSpecialize` 激活与隐藏**：
    - 将常驻对齐 DEX 缓冲注入 `InMemoryDexClassLoader`，绑定 `ZygiskEntry` / `DexKit` JNI 符号后启动对应宿主适配器。
 3. **KernelSU WebUI**：

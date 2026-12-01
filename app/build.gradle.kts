@@ -1,8 +1,8 @@
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -21,8 +21,7 @@ abstract class GenerateXposedApiDexTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val inputArtifacts: ConfigurableFileCollection
 
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.NONE)
+    @get:Internal
     abstract val sdkDir: DirectoryProperty
 
     @get:OutputDirectory
