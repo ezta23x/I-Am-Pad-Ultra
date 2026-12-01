@@ -1,8 +1,8 @@
 // lifecycle — Zygisk module lifecycle callbacks
 //
 // Implements the three specialization hooks called by the Zygisk framework:
-// `preAppSpecialize` (allow-list + scope.conf + QQ zero-hook COW / non-QQ FD capture),
-// `postAppSpecialize` (in-memory DEX & FD-based DexKit load, RegisterNatives, ZygiskEntry), and
+// `preAppSpecialize` (allow-list + scope.conf + QQ multi-brand COW / DEX & native preload),
+// `postAppSpecialize` (InMemoryDexClassLoader + RegisterNatives + ZygiskEntry), and
 // `preServerSpecialize` (dlclose — module does not inject into system_server).
 
 use crate::payload::AlignedDexBuffer;
@@ -10,24 +10,20 @@ use crate::zygisk::{ApiTable, AppSpecializeArgs, DLCLOSE_MODULE_LIBRARY, ServerS
 use crate::{loge, logi, logw};
 use jni::sys::{JNI_FALSE, JNIEnv as RawJNIEnv, jobject, jstring};
 use std::{
-    ffi::{CStr, c_char},
-    os::{
-        fd::{FromRawFd, OwnedFd},
-        unix::io::{AsRawFd, RawFd},
-    },
+    ffi::{CStr, c_char, c_void},
+    os::unix::io::RawFd,
 };
 
 pub struct ImpPadModule {
     pub api: *mut ApiTable,
     pub env: *mut RawJNIEnv,
     // filled in preAppSpecialize
-    pub module_dir_fd: Option<OwnedFd>,
     pub data_dir: String,
     pub process_name: String,
-    pub dex_names: Vec<String>,
     pub enabled: bool,
-    // kept alive in postAppSpecialize for the lifetime of InMemoryDexClassLoader
+    // preloaded in preAppSpecialize & kept alive for InMemoryDexClassLoader
     pub dex_buffers: Vec<AlignedDexBuffer>,
+    pub dexkit_handle: *mut c_void,
     pub module_classloader: Option<jobject>,
 }
 
@@ -36,12 +32,11 @@ impl ImpPadModule {
         Self {
             api,
             env,
-            module_dir_fd: None,
             data_dir: String::new(),
             process_name: String::new(),
-            dex_names: Vec::new(),
             enabled: false,
             dex_buffers: Vec::new(),
+            dexkit_handle: std::ptr::null_mut(),
             module_classloader: None,
         }
     }
@@ -105,7 +100,22 @@ fn read_dex_list(mod_fd: RawFd, rel_path: &str) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
         .collect();
-    for (i, name) in names.iter().enumerate() {
+    if !validate_dex_list_names(&names) {
+        return Vec::new();
+    }
+    names
+}
+
+fn validate_dex_list_names(names: &[String]) -> bool {
+    let classes_slice = match names.first().map(String::as_str) {
+        Some("xposed_api.dex") => &names[1..],
+        _ => names,
+    };
+    if classes_slice.is_empty() {
+        loge!("Zygisk: dex.list contains no classes*.dex entries");
+        return false;
+    }
+    for (i, name) in classes_slice.iter().enumerate() {
         let expected = (i + 1) as u32;
         if dex_name_order(name) != Some(expected) {
             loge!(
@@ -113,10 +123,10 @@ fn read_dex_list(mod_fd: RawFd, rel_path: &str) -> Vec<String> {
                 name,
                 expected
             );
-            return Vec::new();
+            return false;
         }
     }
-    names
+    true
 }
 
 fn dex_name_order(name: &str) -> Option<u32> {
@@ -227,6 +237,38 @@ fn read_scope_conf(mod_fd: RawFd) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+fn qq_needs_hook_fallback(
+    brand: &str,
+    manufacturer: &str,
+    char_ok: bool,
+    zui_ok: bool,
+    vivo_ok: bool,
+) -> bool {
+    let b = brand.trim().to_ascii_lowercase();
+    let m = manufacturer.trim().to_ascii_lowercase();
+    if matches!(b.as_str(), "oppo" | "oneplus" | "realme" | "eebbk") {
+        return true;
+    }
+    if m == "vivo" {
+        return !vivo_ok;
+    }
+    if b == "lenovo" {
+        return !zui_ok;
+    }
+    !char_ok
+}
+
+#[cfg(target_os = "android")]
+unsafe fn read_system_prop(name: &CStr) -> String {
+    let mut buf = [0u8; crate::prop_cow::PROP_VALUE_MAX];
+    let len = libc::__system_property_get(name.as_ptr(), buf.as_mut_ptr().cast::<libc::c_char>());
+    if len <= 0 {
+        return String::new();
+    }
+    let n = (len as usize).min(buf.len());
+    String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
 // ── Lifecycle callbacks ───────────────────────────────────────────────────────
 
 pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpecializeArgs) {
@@ -253,24 +295,25 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
 
+    // Borrowed directory fd managed by Zygisk for the duration of preAppSpecialize only.
     let raw_mod_fd = (*module.api).get_module_dir();
     if raw_mod_fd < 0 {
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
-    // SAFETY: raw_mod_fd is a valid owned fd returned by Zygisk API.
-    let mod_dir_fd = OwnedFd::from_raw_fd(raw_mod_fd);
-    let scope_conf = read_scope_conf(mod_dir_fd.as_raw_fd());
+    let scope_conf = read_scope_conf(raw_mod_fd);
     if !is_root_enabled_from_conf(root, scope_conf.as_deref()) {
-        drop(mod_dir_fd);
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
 
     if root == "com.tencent.mobileqq" {
-        drop(mod_dir_fd);
         #[cfg(target_os = "android")]
         {
+            use crate::prop_cow::CowOverrideResult;
+            let brand = read_system_prop(c"ro.product.brand");
+            let manufacturer = read_system_prop(c"ro.product.manufacturer");
+
             let char_res = crate::prop_cow::override_property_cow(
                 c"ro.build.characteristics",
                 "tablet",
@@ -281,79 +324,106 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
                 "0",
                 |v| v != "2",
             );
+            let zui_res = crate::prop_cow::override_property_cow(
+                c"ro.config.zui.devicetype",
+                "PAD",
+                |v| v.eq_ignore_ascii_case("PAD") || v.eq_ignore_ascii_case("PAD_WITH_SIM"),
+            );
+            let vivo_res = crate::prop_cow::override_property_cow(
+                c"ro.vivo.device.type",
+                "tablet",
+                |v| v.eq_ignore_ascii_case("tablet"),
+            );
+
+            let is_ok = |r: CowOverrideResult| {
+                matches!(
+                    r,
+                    CowOverrideResult::Updated | CowOverrideResult::AlreadySatisfied
+                )
+            };
+            if !qq_needs_hook_fallback(
+                &brand,
+                &manufacturer,
+                is_ok(char_res),
+                is_ok(zui_res),
+                is_ok(vivo_res),
+            ) {
+                logi!(
+                    "Zygisk: QQ zero-hook COW ({nice_name}, brand={brand}, mfg={manufacturer}) \
+                     char={char_res:?} muiltdisplay={fold_res:?} zui={zui_res:?} vivo={vivo_res:?}"
+                );
+                (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+                return;
+            }
             logi!(
-                "Zygisk: QQ zero-hook COW ({nice_name}) characteristics={char_res:?} muiltdisplay={fold_res:?}"
+                "Zygisk: QQ ({nice_name}, brand={brand}, mfg={manufacturer}) enabling system-API hook fallback"
             );
         }
-        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
-        return;
+        #[cfg(not(target_os = "android"))]
+        {
+            (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+            return;
+        }
     }
 
     let app_data_dir = match read_jstring(module.env, (*args).app_data_dir) {
         Some(s) if !s.is_empty() => s,
         _ => {
-            drop(mod_dir_fd);
             (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
             return;
         }
     };
 
-    module.dex_names = read_dex_list(mod_dir_fd.as_raw_fd(), "payload/dex.list");
-    if module.dex_names.is_empty() {
-        loge!("Zygisk: empty or missing payload/dex.list");
-        drop(mod_dir_fd);
+    let dex_names = read_dex_list(raw_mod_fd, "payload/dex.list");
+    if dex_names.is_empty() || !dex_names.iter().any(|n| n == "xposed_api.dex") {
+        loge!("Zygisk: invalid or incomplete payload/dex.list (missing xposed_api.dex)");
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
 
-    module.module_dir_fd = Some(mod_dir_fd);
-    module.data_dir = app_data_dir;
-    module.process_name = nice_name;
-    module.enabled = true;
-}
-
-pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const AppSpecializeArgs) {
-    if !module.enabled {
-        return;
-    }
-
-    let mod_fd = match module.module_dir_fd.as_ref() {
-        Some(f) => f.as_raw_fd(),
-        None => return,
-    };
-
-    crate::payload::cleanup_legacy_code_cache(&module.data_dir);
-
-    let mut dex_bufs: Vec<AlignedDexBuffer> = Vec::with_capacity(module.dex_names.len());
-    for name in &module.dex_names {
+    let mut dex_bufs: Vec<AlignedDexBuffer> = Vec::with_capacity(dex_names.len());
+    for name in &dex_names {
         match crate::payload::read_module_file_aligned(
-            mod_fd,
+            raw_mod_fd,
             &format!("payload/{name}"),
             64 * 1024 * 1024,
         ) {
             Some(buf) => dex_bufs.push(buf),
             None => {
                 loge!("Zygisk: failed to load DEX payload {name}");
-                module.module_dir_fd = None;
+                (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
                 return;
             }
         }
     }
 
-    let root = module.process_name.split(':').next().unwrap_or("");
-    let dexkit_handle = if host_uses_dexkit(root) {
-        crate::payload::dlopen_module_library(mod_fd, DEXKIT_REL_PATH, 32 * 1024 * 1024)
-    } else {
-        std::ptr::null_mut()
-    };
+    if host_uses_dexkit(root) {
+        module.dexkit_handle =
+            crate::payload::dlopen_module_library(raw_mod_fd, DEXKIT_REL_PATH, 32 * 1024 * 1024);
+    }
 
-    // Release module directory fd immediately before running any Java code.
-    module.module_dir_fd = None;
+    if !crate::art::init(module.env) {
+        logw!("Zygisk: pre-specialize art::init deferred to postAppSpecialize");
+    }
+
+    module.dex_buffers = dex_bufs;
+    module.data_dir = app_data_dir;
+    module.process_name = nice_name;
+    module.enabled = true;
+}
+
+pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const AppSpecializeArgs) {
+    if !module.enabled || module.dex_buffers.is_empty() {
+        return;
+    }
+
+    crate::payload::cleanup_legacy_code_cache(&module.data_dir);
 
     let fns = *module.env;
     let sys_cl_class = ((*fns).v1_6.FindClass)(module.env, c"java/lang/ClassLoader".as_ptr());
     if sys_cl_class.is_null() {
         ((*fns).v1_6.ExceptionClear)(module.env);
+        module.dex_buffers.clear();
         return;
     }
     let get_sys_id = ((*fns).v1_6.GetStaticMethodID)(
@@ -365,6 +435,7 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     if get_sys_id.is_null() {
         ((*fns).v1_6.ExceptionClear)(module.env);
         ((*fns).v1_6.DeleteLocalRef)(module.env, sys_cl_class);
+        module.dex_buffers.clear();
         return;
     }
     let parent = ((*fns).v1_6.CallStaticObjectMethod)(module.env, sys_cl_class, get_sys_id);
@@ -374,17 +445,17 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         if !parent.is_null() {
             ((*fns).v1_6.DeleteLocalRef)(module.env, parent);
         }
+        module.dex_buffers.clear();
         return;
     }
 
-    let cl = crate::payload::build_dex_classloader(module.env, &dex_bufs, parent);
+    let cl = crate::payload::build_dex_classloader(module.env, &module.dex_buffers, parent);
     ((*fns).v1_6.DeleteLocalRef)(module.env, parent);
     if cl.is_null() {
         loge!("Zygisk: failed to build InMemoryDexClassLoader");
+        module.dex_buffers.clear();
         return;
     }
-    // Pin direct ByteBuffer backing memory for the lifetime of the ClassLoader.
-    module.dex_buffers = dex_bufs;
 
     let entry_cls = crate::natives::load_class_from_loader(
         module.env,
@@ -406,10 +477,8 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         return;
     }
 
-    let dexkit_registered = if !dexkit_handle.is_null() {
-        let ok = crate::natives::register_dexkit_natives(module.env, cl, dexkit_handle);
-        crate::so_hider::hide_path("libdexkit");
-        ok
+    let dexkit_registered = if !module.dexkit_handle.is_null() {
+        crate::natives::register_dexkit_natives(module.env, cl, module.dexkit_handle)
     } else {
         false
     };
@@ -499,5 +568,44 @@ mod tests {
         assert!(is_root_enabled_from_conf("com.xingin.xhs", Some(conf)));
         assert!(!is_root_enabled_from_conf("com.tencent.mm", Some(conf)));
         assert!(!is_root_enabled_from_conf("com.tencent.tim", Some(conf)));
+    }
+
+    #[test]
+    fn validate_dex_list_allows_xposed_api_plus_ordered_classes() {
+        let with_api = vec!["xposed_api.dex".to_string(), "classes.dex".to_string()];
+        assert!(validate_dex_list_names(&with_api));
+
+        let multi = vec![
+            "xposed_api.dex".to_string(),
+            "classes.dex".to_string(),
+            "classes2.dex".to_string(),
+        ];
+        assert!(validate_dex_list_names(&multi));
+
+        let legacy = vec!["classes.dex".to_string(), "classes2.dex".to_string()];
+        assert!(validate_dex_list_names(&legacy));
+
+        let api_only = vec!["xposed_api.dex".to_string()];
+        assert!(!validate_dex_list_names(&api_only));
+
+        let bad_order = vec!["xposed_api.dex".to_string(), "classes2.dex".to_string()];
+        assert!(!validate_dex_list_names(&bad_order));
+    }
+
+    #[test]
+    fn qq_hook_fallback_triggers_only_when_brand_or_cow_requires_it() {
+        assert!(!qq_needs_hook_fallback("Xiaomi", "Xiaomi", true, false, false));
+        assert!(!qq_needs_hook_fallback("HUAWEI", "HUAWEI", true, false, false));
+        assert!(!qq_needs_hook_fallback("HONOR", "HONOR", true, false, false));
+        assert!(!qq_needs_hook_fallback("samsung", "samsung", true, false, false));
+        assert!(!qq_needs_hook_fallback("google", "Google", true, false, false));
+        assert!(!qq_needs_hook_fallback("Lenovo", "motorola", true, true, false));
+        assert!(qq_needs_hook_fallback("Lenovo", "motorola", true, false, false));
+        assert!(!qq_needs_hook_fallback("vivo", "vivo", true, false, true));
+        assert!(qq_needs_hook_fallback("vivo", "vivo", true, false, false));
+        assert!(qq_needs_hook_fallback("OPPO", "OPPO", true, false, false));
+        assert!(qq_needs_hook_fallback("OnePlus", "OnePlus", true, false, false));
+        assert!(qq_needs_hook_fallback("realme", "realme", true, false, false));
+        assert!(qq_needs_hook_fallback("Xiaomi", "Xiaomi", false, false, false));
     }
 }

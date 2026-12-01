@@ -3,5 +3,5 @@ name=${moduleName}
 version=${versionName}
 versionCode=${versionCode}
 author=ezta23x
-description=I'm Pad Ultra — Zygisk mode. 默认仅对 QQ 启用零 Hook 平板属性，可在 KernelSU WebUI 按应用独立开关 11 宿主。
+description=I'm Pad Ultra — Zygisk 模式。支持全品牌手机 QQ 平板模式与微信（含 Google Play 版）等 11 款应用平板协同，可在 KernelSU WebUI 独立开关。
 #updateJson=

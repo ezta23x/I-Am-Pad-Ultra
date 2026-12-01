@@ -242,86 +242,74 @@ pub unsafe fn dlopen_module_library(
         return std::ptr::null_mut();
     }
 
-    let handle = try_dlopen_fd(fd);
-    if !handle.is_null() {
-        libc::close(fd);
-        logi!("Zygisk: loaded {src_rel} directly via library fd");
-        return handle;
-    }
-
-    // Fallback: copy into an anonymous memfd when SELinux restricts module file exec.
     let mfd = libc::syscall(
         libc::SYS_memfd_create,
         c"jit-cache".as_ptr(),
         libc::MFD_CLOEXEC as libc::c_ulong,
     ) as libc::c_int;
-    if mfd < 0 {
-        loge!(
-            "Zygisk: memfd_create for {src_rel} failed: {}",
-            std::io::Error::last_os_error()
-        );
-        libc::close(fd);
-        return std::ptr::null_mut();
-    }
-
-    let size = st.st_size as usize;
-    if libc::ftruncate(mfd, st.st_size as libc::off_t) < 0 {
-        libc::close(mfd);
-        libc::close(fd);
-        return std::ptr::null_mut();
-    }
-
-    libc::lseek(fd, 0, libc::SEEK_SET);
-    let mut buf = [0u8; 65536];
-    let mut remaining = size;
-    let mut copy_ok = true;
-    while remaining > 0 {
-        let to_read = remaining.min(buf.len());
-        let n = libc::read(fd, buf.as_mut_ptr().cast(), to_read);
-        if n == 0 {
-            copy_ok = false;
-            break;
-        }
-        if n < 0 {
-            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-                continue;
+    if mfd >= 0 {
+        let size = st.st_size as usize;
+        let trunc_ok = libc::ftruncate(mfd, st.st_size as libc::off_t) == 0;
+        let mut buf = [0u8; 65536];
+        let mut remaining = size;
+        let mut copy_ok = trunc_ok;
+        while copy_ok && remaining > 0 {
+            let to_read = remaining.min(buf.len());
+            let n = libc::read(fd, buf.as_mut_ptr().cast(), to_read);
+            if n == 0 {
+                copy_ok = false;
+                break;
             }
-            copy_ok = false;
-            break;
-        }
-        let mut written = 0usize;
-        while written < n as usize {
-            let w = libc::write(mfd, buf[written..].as_ptr().cast(), n as usize - written);
-            if w < 0 {
+            if n < 0 {
                 if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
                     continue;
                 }
                 copy_ok = false;
                 break;
             }
-            written += w as usize;
+            let mut written = 0usize;
+            while written < n as usize {
+                let w = libc::write(mfd, buf[written..].as_ptr().cast(), n as usize - written);
+                if w < 0 {
+                    if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                        continue;
+                    }
+                    copy_ok = false;
+                    break;
+                }
+                written += w as usize;
+            }
+            remaining -= n as usize;
         }
-        if !copy_ok {
-            break;
+        if copy_ok && libc::lseek(mfd, 0, libc::SEEK_SET) == 0 {
+            let memfd_handle = try_dlopen_fd(mfd);
+            libc::close(mfd);
+            if !memfd_handle.is_null() {
+                libc::close(fd);
+                logi!("Zygisk: loaded {src_rel} via memfd");
+                return memfd_handle;
+            }
+        } else {
+            libc::close(mfd);
         }
-        remaining -= n as usize;
-    }
-    libc::close(fd);
-
-    if !copy_ok || libc::lseek(mfd, 0, libc::SEEK_SET) != 0 {
-        loge!("Zygisk: failed to populate memfd for {src_rel}");
-        libc::close(mfd);
-        return std::ptr::null_mut();
-    }
-
-    let memfd_handle = try_dlopen_fd(mfd);
-    libc::close(mfd);
-    if !memfd_handle.is_null() {
-        logi!("Zygisk: loaded {src_rel} via memfd fallback");
     } else {
-        loge!("Zygisk: failed to load {src_rel} via both library fd and memfd");
+        logw!(
+            "Zygisk: memfd_create for {src_rel} failed: {}",
+            std::io::Error::last_os_error()
+        );
     }
-    memfd_handle
+
+    // Fallback: dlopen directly from module directory fd and hide mapped path.
+    libc::lseek(fd, 0, libc::SEEK_SET);
+    let handle = try_dlopen_fd(fd);
+    libc::close(fd);
+    if !handle.is_null() {
+        crate::so_hider::hide_path("libdexkit");
+        logi!("Zygisk: loaded {src_rel} directly via library fd");
+    } else {
+        loge!("Zygisk: failed to load {src_rel} via both memfd and library fd");
+    }
+    handle
 }
 
 #[cfg(not(target_os = "android"))]

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>I'm Pad Ultra v1.5.0 · Zygisk 作用域</title>
+  <title>I'm Pad Ultra v1.5.1 · Zygisk 作用域</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -244,7 +244,7 @@
 <body>
   <div class="header">
     <div>
-      <h1>I'm Pad Ultra · v1.5.0</h1>
+      <h1>I'm Pad Ultra · v1.5.1</h1>
       <p class="sub">Zygisk 免框架作用域管理 · 修改后无需重启手机</p>
     </div>
     <span id="status-pill" class="status-pill">读取中...</span>
@@ -257,8 +257,6 @@
   <div id="banner" class="banner"></div>
 
   <div class="toolbar">
-    <button class="chip-btn" type="button" onclick="applyPreset('qq')">仅开 QQ（推荐）</button>
-    <button class="chip-btn" type="button" onclick="applyPreset('qq_wechat')">QQ + 微信</button>
     <button class="chip-btn" type="button" onclick="applyPreset('all')">全选</button>
     <button class="chip-btn" type="button" onclick="applyPreset('none')">全部关闭</button>
     <button class="chip-btn" type="button" onclick="loadConfig()">重新读取</button>
@@ -277,8 +275,8 @@
         group: "main",
         pkg: "com.tencent.mobileqq",
         name: "QQ",
-        badge: { text: "零 Hook COW · 推荐", cls: "ok" },
-        desc: "进程内写时复制修改属性后立即卸载模块，不改全局属性，稳定防风控。",
+        badge: { text: "全机型兼容 · 推荐", cls: "ok" },
+        desc: "支持小米、华为、荣耀、三星、vivo、OPPO/一加/真我、联想等全品牌平板模式（默认开启）。",
       },
       {
         group: "main",
@@ -495,11 +493,7 @@
     }
 
     function applyPreset(mode) {
-      if (mode === "qq") {
-        selectedSet = new Set(["com.tencent.mobileqq"]);
-      } else if (mode === "qq_wechat") {
-        selectedSet = new Set(["com.tencent.mobileqq", "com.tencent.mm"]);
-      } else if (mode === "all") {
+      if (mode === "all") {
         selectedSet = new Set(APPS.map((a) => a.pkg));
       } else if (mode === "none") {
         selectedSet = new Set();

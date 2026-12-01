@@ -31,26 +31,25 @@
 
 ---
 
-## v1.5.0 核心特性
+## v1.5.1 更新亮点
 
-1. **QQ Zygisk 零 Hook 写时复制（COW）**
-   - 在 `preAppSpecialize` 对 `com.tencent.mobileqq*` 将 `/dev/__properties__/*` 按 `MAP_PRIVATE | MAP_FIXED` 重映射为进程私有页，写入 `ro.build.characteristics = tablet`（并消除小米 `persist.sys.muiltdisplay_type == 2` 冲突），随即 `dlclose` 卸载模块。
-   - **LSPosed 回退适配**：精简为仅拦截 `android.os.SystemProperties`，不再触摸 `PadUtil`、`Build` 或 `DexKit`。
-2. **微信双端兼容（国内版 & Google Play 版 `targetSdkVersion = 35`）+ 精确折叠屏隔离**
-   - **修复 Zygisk SELinux `W^X` 兼容性**：模块安装时直接部署 DEX 与 `libdexkit*.so`，`postAppSpecialize` 通过 `android_dlopen_ext(ANDROID_DLEXT_USE_LIBRARY_FD)` / `memfd` 加载并主动 `RegisterNatives` 绑定全部 DexKit JNI 符号，不再向宿主 `code_cache` 写入任何可执行 `.so` 或 `.apk`。
-   - **修复聊天界面 UI 副作用**：微信的折叠屏判断方法（`vk.R` / `ok.R`）全包有 260 余处 UI 调用；v1.5.0 通过单次 `DexKitBridge` 扫描自动锚定 `WorkerProfile.initDeviceType` 与 `LoginUtil`，**仅在协议设备初始化、登录页及切换账号页放行折叠屏判定**，聊天输入栏、密度缩放、通知样式及通话界面保持原生直板表现。
-3. **KernelSU WebUI 清晰作用域开关**
-   - 打开 KernelSU 模块管理中的 `WebUI` 即可独立开关全部 11 个支持应用（常用主力 / 政企定制分组展示），配置实时同步持久化至 `/data/adb/impad_ultra_scope.conf`，刷机升级自动保留。
-   - 未启用应用在 `zygote` 阶段即被直接 `dlclose` 卸载，零文件写入、零内存驻留。
+1. **全品牌手机 QQ 平板模式兼容**
+   - 小米 / Redmi / POCO、华为、荣耀、三星、联想、多数直板机及部分 vivo 机型在 Zygisk 下保持零 Hook、进程内修改属性后立即卸载；OPPO / 一加 / 真我及部分系统受限机型自动切至极简系统接口兜底，不再挑品牌。
+   - 仍强烈建议优先使用 **Zygisk 模式** 运行 QQ，LSPosed 模式因框架驻留无法消除风控。
+2. **修复 Zygisk 微信（国内版 & Google Play 版）识别与 UI 问题**
+   - 内置独立的 `xposed_api.dex` 并在 `preAppSpecialize` 完成加载与初始化，解决 Play 版等未勾选 LSPosed 环境找不到接口类或受沙盒隔离限制的问题。
+   - 保持对微信折叠屏判定的作用域隔离，聊天输入栏、屏幕密度及通话界面与原生手机完全一致。
+3. **KernelSU WebUI 精简清爽**
+   - 默认仅勾选 QQ，可按需在 KernelSU WebUI 独立开关 11 款支持应用并一键强行停止生效。
 
 ---
 
 ## 支持应用
 
-| 应用 | 包名 | 适配机制 |
+| 应用 | 包名 | 说明 |
 | :--- | :--- | :--- |
-| **QQ** | `com.tencent.mobileqq` | **Zygisk（推荐）**：零 Hook 私有属性页 COW + 立即 `dlclose`；**LSPosed**：`SystemProperties` 最小拦截 |
-| **微信** | `com.tencent.mm` | 国内版 & Play 版双端主进程原子挂钩，`CgiCheckLoginAsPad` + 折叠屏登录/保活作用域隔离 |
+| **QQ** | `com.tencent.mobileqq` | 支持全品牌 Android 手机（**强烈推荐 Zygisk 模式**，小米等机型零 Hook 立即卸载） |
+| **微信** | `com.tencent.mm` | 支持国内版与 Google Play 版平板同时登录，聊天 UI 无变形 |
 | **TIM** | `com.tencent.tim` | 小米平板 8 机型伪装 + `PadUtil` 布尔判定 + 模型缓存重置 |
 | **企业微信** | `com.tencent.wework` | `WeworkServiceImpl.isAndroidPad*` |
 | **钉钉** | `com.alibaba.android.rimet` | `isMultiLoginFoldableDevice` |

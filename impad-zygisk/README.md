@@ -4,15 +4,14 @@ I'm Pad Ultra（`io.github.ezta23x.impadultra`）的 Zygisk 免框架模块，�
 
 ## 架构与原理
 
-1. **`preAppSpecialize` 前置过滤与 QQ 零 Hook COW**：
-   - 校验包名白名单、隔离沙盒 UID 与 `/data/adb/modules/impad_ultra_zygisk/scope.conf`。未勾选应用直接调用 `DLCLOSE_MODULE_LIBRARY` 卸载，零文件写入、零内存驻留。
-   - 对 `com.tencent.mobileqq*` 使用写时复制（COW）将 `/dev/__properties__/*` 按 `MAP_PRIVATE | MAP_FIXED` 重映射为进程私有页并设置 `ro.build.characteristics = tablet`（含折叠屏标志修正），随后立即 `dlclose` 卸载自身，不在 QQ 进程留存任何 `.so`、DEX 或 ART Hook。
-2. **`postAppSpecialize` 无痕内存加载（兼容 Android 15 `targetSdkVersion = 35`）**：
-   - 安装阶段已在模块目录展开 `classes*.dex` 与对应 ABI 的 `libdexkit*.so`（`system_file` 上下文），不再向宿主 `code_cache` 释放任何可执行文件，彻底避开 Google Play 微信等高版本应用的 SELinux `W^X` 限制。
-   - 需要 DexKit 的宿主通过 `android_dlopen_ext(ANDROID_DLEXT_USE_LIBRARY_FD)`（必要时回退 `memfd`）加载并主动 `RegisterNatives` 绑定全部 JNI 方法，随后擦除 `/proc/self/maps` 路径痕迹并常驻对齐 DEX 缓冲。
-   - 通过 `LoadedApk` / `Instrumentation` 多引导节点加载 `ZygiskEntry`，复用统一 Kotlin Hook 规则（含微信登录/保活作用域精准隔离与调用方 ART 去优化）。
+1. **`preAppSpecialize` 前置处理与全品牌 QQ 兼容**：
+   - 校验包名白名单、隔离沙盒 UID 与 `/data/adb/modules/impad_ultra_zygisk/scope.conf`。未勾选应用直接 `DLCLOSE_MODULE_LIBRARY` 卸载。
+   - 对 `com.tencent.mobileqq*` 优先使用零 Hook 进程内属性页 COW（`ro.build.characteristics`、`persist.sys.muiltdisplay_type`、`ro.config.zui.devicetype`、`ro.vivo.device.type`）后立即 `dlclose`；对 OPPO / 一加 / 真我或属性槽位受限 ROM 自动回退至极简系统接口适配器。
+   - 对非零 Hook 宿主直接在 `preAppSpecialize` 完成 `xposed_api.dex` / `classes*.dex` 内存加载、`libdexkit*.so` `memfd` 加载及 ART 跳板池初始化，彻底兼容 Google Play 版微信（`targetSdkVersion = 35`）在未勾选 LSPosed 环境下的独立运行。
+2. **`postAppSpecialize` 激活与隐藏**：
+   - 将常驻对齐 DEX 缓冲注入 `InMemoryDexClassLoader`，绑定 `ZygiskEntry` / `DexKit` JNI 符号后启动对应宿主适配器。
 3. **KernelSU WebUI**：
-   - 内置纯离线 `webroot/index.html`，通过 `window.ksu.exec` 读写 `scope.conf` 与持久化备份 `/data/adb/impad_ultra_scope.conf`，支持一键切换与强行停止变更应用。
+   - 内置纯离线 `webroot/index.html`，通过 `window.ksu.exec` 读写 `scope.conf` 与持久化备份 `/data/adb/impad_ultra_scope.conf`，支持一键强行停止生效。
 
 ## 构建
 

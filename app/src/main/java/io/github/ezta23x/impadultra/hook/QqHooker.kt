@@ -1,6 +1,7 @@
 package io.github.ezta23x.impadultra.hook
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.util.Log
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
@@ -11,14 +12,15 @@ import io.github.libxposed.api.XposedModuleInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * LSPosed fallback QQ adapter for `1.5.0`:
+ * Multi-brand system-API QQ adapter for `1.5.1`:
  * - Leaves `PadUtil`, `QFixApplicationImpl`, `Build`, `Settings`, `Pandora`, and `DexKit` untouched.
- * - Hooks ONLY `android.os.SystemProperties` for `ro.build.characteristics` and
- *   `persist.sys.muiltdisplay_type` across non-isolated `com.tencent.mobileqq` processes.
+ * - Covers `SystemProperties` (`ro.build.characteristics`, `persist.sys.muiltdisplay_type`,
+ *   `ro.config.zui.devicetype`, `ro.vivo.device.type`) plus OEM system-service getters
+ *   (`OplusFeatureConfigManager`, `FtDeviceInfo`, `EEBBK` feature flag).
  *
- * NOTE: For zero-hook anti-detection (`"设备存在外挂或其他软件"`), prefer flashing the Zygisk ZIP
- * in KernelSU (which patches `/dev/__properties__` per-process via COW and `dlclose`s itself)
- * and leaving QQ UNCHECKED in LSPosed.
+ * Under Zygisk, Xiaomi/Huawei/Honor/Samsung/Lenovo/vivo(when property present)/AOSP devices
+ * update `/dev/__properties__` per-process via COW and `dlclose` immediately with zero hooks;
+ * OPPO/OnePlus/realme or fallback devices automatically run this minimal system-API adapter.
  */
 internal class QqHooker : AppHooker {
 
@@ -28,13 +30,28 @@ internal class QqHooker : AppHooker {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.QQ"
         internal const val PROP_CHARACTERISTICS = "ro.build.characteristics"
         internal const val PROP_MULTI_DISPLAY_TYPE = "persist.sys.muiltdisplay_type"
+        internal const val PROP_ZUI_DEVICE_TYPE = "ro.config.zui.devicetype"
+        internal const val PROP_VIVO_DEVICE_TYPE = "ro.vivo.device.type"
         internal const val VALUE_TABLET = "tablet"
+        internal const val VALUE_ZUI_PAD = "PAD"
+        internal const val OPLUS_FEATURE_TABLET = "oplus.hardware.type.tablet"
+        internal const val OPLUS_FEATURE_FOLD = "oplus.hardware.type.fold"
+        internal const val EEBBK_FEATURE_PAD = "com.eebbk.features.pad"
 
-        internal fun resolveStringPropertyOverride(key: String?): String? =
-            if (key == PROP_CHARACTERISTICS) VALUE_TABLET else null
+        internal fun resolveStringPropertyOverride(key: String?): String? = when (key) {
+            PROP_CHARACTERISTICS, PROP_VIVO_DEVICE_TYPE -> VALUE_TABLET
+            PROP_ZUI_DEVICE_TYPE -> VALUE_ZUI_PAD
+            else -> null
+        }
 
         internal fun resolveIntPropertyOverride(key: String?): Int? =
             if (key == PROP_MULTI_DISPLAY_TYPE) 0 else null
+
+        internal fun resolveOplusFeatureOverride(feature: String?): Boolean? = when (feature) {
+            OPLUS_FEATURE_TABLET -> true
+            OPLUS_FEATURE_FOLD -> false
+            else -> null
+        }
     }
 
     private val hooked = AtomicBoolean(false)
@@ -112,14 +129,66 @@ internal class QqHooker : AppHooker {
             module.log(Log.WARN, TAG, "QQ SystemProperties hook failed: ${it.message}")
         }
 
+        runCatching {
+            @SuppressLint("PrivateApi")
+            val oplusCls = Class.forName(
+                "com.oplus.content.OplusFeatureConfigManager",
+                false,
+                param.classLoader,
+            )
+            val hasFeature = oplusCls.getDeclaredMethod("hasFeature", String::class.java)
+            hasFeature.isAccessible = true
+            module.hook(hasFeature)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    val feature = chain.args.firstOrNull() as? String
+                    resolveOplusFeatureOverride(feature) ?: chain.proceed()
+                }
+            installedCount++
+        }
+
+        runCatching {
+            @SuppressLint("PrivateApi")
+            val ftCls = Class.forName("android.util.FtDeviceInfo", false, param.classLoader)
+            val getDeviceType = ftCls.getDeclaredMethod("getDeviceType")
+            getDeviceType.isAccessible = true
+            module.hook(getDeviceType)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { VALUE_TABLET }
+            installedCount++
+        }
+
+        if ("EEBBK".equals(Build.BRAND, ignoreCase = true)) {
+            runCatching {
+                @SuppressLint("PrivateApi")
+                val pmCls = Class.forName(
+                    "android.app.ApplicationPackageManager",
+                    false,
+                    param.classLoader,
+                )
+                val hasSysFeature = pmCls.getDeclaredMethod("hasSystemFeature", String::class.java)
+                hasSysFeature.isAccessible = true
+                module.hook(hasSysFeature)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        if (chain.args.firstOrNull() == EEBBK_FEATURE_PAD) {
+                            true
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+                installedCount++
+            }
+        }
+
         if (installedCount == 0) {
             hooked.set(false)
-            module.log(Log.WARN, TAG, "QQ SystemProperties hook installed 0 methods (${processName ?: "unknown"})")
+            module.log(Log.WARN, TAG, "QQ system-API hook installed 0 methods (${processName ?: "unknown"})")
         } else {
             module.log(
                 Log.INFO,
                 TAG,
-                "QQ SystemProperties hook installed ($installedCount methods, ${processName ?: "unknown"})",
+                "QQ system-API hook installed ($installedCount methods, ${processName ?: "unknown"})",
             )
         }
     }

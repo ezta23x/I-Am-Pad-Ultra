@@ -85,8 +85,12 @@ extract_payload_assets() {
   payload_apk=$1
   installed_payload_dir=$2
 
-  rm -f "$installed_payload_dir"/classes*.dex "$installed_payload_dir/dex.list" \
-    "$installed_payload_dir"/libdexkit*.so
+  rm -f "$installed_payload_dir"/classes*.dex "$installed_payload_dir/xposed_api.dex" \
+    "$installed_payload_dir/dex.list" "$installed_payload_dir"/libdexkit*.so
+  unzip -oj "$payload_apk" 'assets/xposed_api.dex' -d "$installed_payload_dir" >&2 ||
+    abort "! Unable to extract xposed_api.dex from $payload_apk"
+  [ -f "$installed_payload_dir/xposed_api.dex" ] ||
+    abort "! Missing xposed_api.dex after extracting $payload_apk"
   unzip -o "$payload_apk" 'classes*.dex' -d "$installed_payload_dir" >&2 ||
     abort "! Unable to extract DEX payload from $payload_apk"
 
@@ -116,7 +120,7 @@ extract_payload_assets() {
   done
 
   [ "$dex_max" -ge 1 ] || abort "! APK does not contain classes.dex: $payload_apk"
-  : > "$installed_payload_dir/dex.list" ||
+  printf '%s\n' "xposed_api.dex" > "$installed_payload_dir/dex.list" ||
     abort "! Unable to create DEX list for $payload_apk"
   dex_number=1
   while [ "$dex_number" -le "$dex_max" ]
