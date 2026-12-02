@@ -3,31 +3,29 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>I'm Pad Ultra v1.5.1 · Zygisk 作用域</title>
+  <title>I'm Pad Ultra</title>
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #f3f5f8;
+      --bg: #f5f6f8;
       --card: #ffffff;
-      --text: #141820;
-      --muted: #5d6675;
-      --border: #e2e6ee;
+      --text: #16181d;
+      --muted: #667085;
+      --border: #e4e7ec;
       --accent: #2563eb;
-      --accent-soft: rgba(37, 99, 235, 0.10);
       --ok: #15803d;
-      --ok-soft: rgba(21, 128, 61, 0.11);
+      --ok-soft: rgba(21, 128, 61, 0.1);
       --warn: #b45309;
-      --warn-soft: rgba(180, 83, 9, 0.11);
+      --warn-soft: rgba(180, 83, 9, 0.1);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #0f1217;
-        --card: #181c24;
-        --text: #edf1f7;
+        --bg: #0f1115;
+        --card: #181b22;
+        --text: #eef1f6;
         --muted: #98a2b3;
-        --border: #272d38;
-        --accent: #60a5fa;
-        --accent-soft: rgba(96, 165, 250, 0.15);
+        --border: #272c36;
+        --accent: #3b82f6;
         --ok: #4ade80;
         --ok-soft: rgba(74, 222, 128, 0.14);
         --warn: #fbbf24;
@@ -37,95 +35,68 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       margin: 0;
-      padding: 16px 14px 96px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      padding: 16px 14px 88px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.45;
     }
     .header {
       display: flex;
-      align-items: flex-start;
+      align-items: baseline;
       justify-content: space-between;
       gap: 10px;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
     .header h1 {
       margin: 0;
-      font-size: 20px;
+      font-size: 19px;
       font-weight: 700;
-      letter-spacing: -0.01em;
     }
-    .sub {
-      margin: 4px 0 0;
+    .status-text {
       font-size: 12.5px;
       color: var(--muted);
-    }
-    .status-pill {
-      flex-shrink: 0;
-      padding: 5px 10px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      font-weight: 600;
-      background: var(--accent-soft);
-      color: var(--accent);
       white-space: nowrap;
     }
-    .status-pill.dirty {
-      background: var(--warn-soft);
+    .status-text.dirty {
       color: var(--warn);
+      font-weight: 600;
     }
-    .tip-box {
-      padding: 10px 12px;
-      margin-bottom: 12px;
-      border-radius: 12px;
+    .note {
+      margin: 0 0 12px;
       font-size: 12.5px;
-      background: var(--card);
-      border: 1px solid var(--border);
       color: var(--muted);
     }
-    .tip-box strong { color: var(--text); }
     .banner {
       display: none;
-      padding: 10px 12px;
+      padding: 9px 12px;
       margin-bottom: 12px;
-      border-radius: 12px;
-      font-size: 13px;
-      font-weight: 500;
-      border: 1px solid var(--border);
-      background: var(--card);
+      border-radius: 10px;
+      font-size: 12.5px;
     }
     .banner.show { display: block; }
-    .banner.ok { border-color: transparent; background: var(--ok-soft); color: var(--ok); }
-    .banner.warn { border-color: transparent; background: var(--warn-soft); color: var(--warn); }
+    .banner.ok { background: var(--ok-soft); color: var(--ok); }
+    .banner.warn { background: var(--warn-soft); color: var(--warn); }
     .toolbar {
       display: flex;
-      flex-wrap: wrap;
       gap: 8px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
-    .chip-btn {
+    .tool-btn {
       border: 1px solid var(--border);
       background: var(--card);
       color: var(--text);
-      padding: 7px 12px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 500;
       cursor: pointer;
     }
-    .chip-btn:active { opacity: 0.72; }
-    .group-title {
-      margin: 14px 2px 8px;
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--muted);
-      letter-spacing: 0.02em;
-    }
+    .tool-btn:active { opacity: 0.72; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 12px;
       overflow: hidden;
     }
     .row {
@@ -133,46 +104,27 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 13px 14px;
+      padding: 11px 14px;
       border-bottom: 1px solid var(--border);
       cursor: pointer;
     }
     .row:last-child { border-bottom: none; }
     .meta { min-width: 0; flex: 1; }
-    .title-line {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
     .app-name {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 600;
     }
-    .badge {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 7px;
-      border-radius: 999px;
-    }
-    .badge.ok { background: var(--ok-soft); color: var(--ok); }
-    .badge.info { background: var(--accent-soft); color: var(--accent); }
     .pkg {
-      margin-top: 2px;
+      margin-top: 1px;
       font-size: 11.5px;
       color: var(--muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       word-break: break-all;
     }
-    .desc {
-      margin-top: 3px;
-      font-size: 12px;
-      color: var(--muted);
-    }
     .switch {
       position: relative;
-      width: 46px;
-      height: 26px;
+      width: 44px;
+      height: 24px;
       flex-shrink: 0;
     }
     .switch input {
@@ -186,19 +138,19 @@
       inset: 0;
       background: var(--border);
       border-radius: 999px;
-      transition: background 0.18s ease;
+      transition: background 0.16s ease;
     }
     .slider::before {
       content: "";
       position: absolute;
-      width: 20px;
-      height: 20px;
+      width: 18px;
+      height: 18px;
       left: 3px;
       top: 3px;
       border-radius: 50%;
       background: #ffffff;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-      transition: transform 0.18s ease;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+      transition: transform 0.16s ease;
     }
     .switch input:checked + .slider {
       background: var(--accent);
@@ -214,28 +166,19 @@
       padding: 10px 14px 14px;
       background: var(--bg);
       border-top: 1px solid var(--border);
-      display: flex;
-      gap: 10px;
     }
-    .action-btn {
-      flex: 1;
+    .save-btn {
+      width: 100%;
       border: none;
-      border-radius: 12px;
-      padding: 12px 10px;
+      border-radius: 10px;
+      padding: 11px 14px;
       font-size: 14px;
       font-weight: 600;
-      cursor: pointer;
-    }
-    .action-btn.secondary {
-      background: var(--card);
-      color: var(--text);
-      border: 1px solid var(--border);
-    }
-    .action-btn.primary {
       background: var(--accent);
       color: #ffffff;
+      cursor: pointer;
     }
-    .action-btn:disabled {
+    .save-btn:disabled {
       opacity: 0.55;
       cursor: not-allowed;
     }
@@ -243,116 +186,38 @@
 </head>
 <body>
   <div class="header">
-    <div>
-      <h1>I'm Pad Ultra · v1.5.1</h1>
-      <p class="sub">Zygisk 免框架作用域管理 · 修改后无需重启手机</p>
-    </div>
-    <span id="status-pill" class="status-pill">读取中...</span>
+    <h1>I'm Pad Ultra</h1>
+    <span id="status-text" class="status-text">读取中...</span>
   </div>
 
-  <div class="tip-box">
-    <strong>使用提示：</strong>未勾选应用会在 <code>zygote</code> 阶段直接 <code>dlclose</code> 卸载。已在此处开启的应用（尤其是 <strong>QQ</strong>）请<strong>不要</strong>同时在 LSPosed 中勾选，避免框架驻留冲突。
-  </div>
+  <p class="note">勾选需要在本机启用平板登录的应用（默认启用 QQ）。保存后自动停止已变更应用使其生效；请勿在 LSPosed 中重复勾选同一应用。</p>
 
   <div id="banner" class="banner"></div>
 
   <div class="toolbar">
-    <button class="chip-btn" type="button" onclick="applyPreset('all')">全选</button>
-    <button class="chip-btn" type="button" onclick="applyPreset('none')">全部关闭</button>
-    <button class="chip-btn" type="button" onclick="loadConfig()">重新读取</button>
+    <button class="tool-btn" type="button" onclick="setAll(true)">全选</button>
+    <button class="tool-btn" type="button" onclick="setAll(false)">取消全选</button>
   </div>
 
-  <div id="app-groups"></div>
+  <div id="app-list" class="card"></div>
 
   <div class="footer-bar">
-    <button id="btn-save" class="action-btn secondary" type="button" onclick="saveConfig(false)">仅保存配置</button>
-    <button id="btn-save-stop" class="action-btn primary" type="button" onclick="saveConfig(true)">保存并强行停止生效</button>
+    <button id="btn-save" class="save-btn" type="button" onclick="saveConfig()">保存</button>
   </div>
 
   <script>
     const APPS = [
-      {
-        group: "main",
-        pkg: "com.tencent.mobileqq",
-        name: "QQ",
-        badge: { text: "全机型兼容 · 推荐", cls: "ok" },
-        desc: "支持小米、华为、荣耀、三星、vivo、OPPO/一加/真我、联想等全品牌平板模式（默认开启）。",
-      },
-      {
-        group: "main",
-        pkg: "com.tencent.mm",
-        name: "微信",
-        badge: { text: "作用域隔离", cls: "ok" },
-        desc: "支持作为平板同时登录，聊天与通话界面保持手机布局。",
-      },
-      {
-        group: "main",
-        pkg: "com.tencent.tim",
-        name: "TIM",
-        badge: { text: "ART Hook", cls: "info" },
-        desc: "切换为平板在线模式。",
-      },
-      {
-        group: "main",
-        pkg: "com.tencent.wework",
-        name: "企业微信",
-        badge: { text: "ART Hook", cls: "info" },
-        desc: "启用平板设备伪装。",
-      },
-      {
-        group: "main",
-        pkg: "com.alibaba.android.rimet",
-        name: "钉钉",
-        badge: { text: "ART Hook", cls: "info" },
-        desc: "启用平板设备伪装。",
-      },
-      {
-        group: "main",
-        pkg: "com.xingin.xhs",
-        name: "小红书",
-        badge: { text: "ART Hook", cls: "info" },
-        desc: "启用平板模式适配。",
-      },
-      {
-        group: "main",
-        pkg: "com.xunmeng.pinduoduo",
-        name: "拼多多",
-        badge: { text: "ART Hook", cls: "info" },
-        desc: "仅注入主进程，启用平板模式适配。",
-      },
-      {
-        group: "corp",
-        pkg: "com.airchina.wecompro",
-        name: "国航之翼",
-        badge: { text: "定制企业微信", cls: "info" },
-        desc: "启用平板设备伪装。",
-      },
-      {
-        group: "corp",
-        pkg: "com.zwfw.YueZhengYi",
-        name: "粤政易",
-        badge: { text: "定制企业微信", cls: "info" },
-        desc: "启用平板设备伪装。",
-      },
-      {
-        group: "corp",
-        pkg: "cn.powerchina.pact",
-        name: "中电建",
-        badge: { text: "定制企业微信", cls: "info" },
-        desc: "启用平板设备伪装。",
-      },
-      {
-        group: "corp",
-        pkg: "com.cscec.portal",
-        name: "中建门户",
-        badge: { text: "定制企业微信", cls: "info" },
-        desc: "启用平板设备伪装。",
-      },
-    ];
-
-    const GROUPS = [
-      { id: "main", title: "常用主力应用" },
-      { id: "corp", title: "政企定制客户端" },
+      { pkg: "com.tencent.mobileqq", name: "QQ" },
+      { pkg: "com.tencent.tim", name: "TIM" },
+      { pkg: "com.tencent.mm", name: "微信" },
+      { pkg: "com.tencent.wework", name: "企业微信" },
+      { pkg: "com.alibaba.android.rimet", name: "钉钉" },
+      { pkg: "com.xingin.xhs", name: "小红书" },
+      { pkg: "com.xunmeng.pinduoduo", name: "拼多多" },
+      { pkg: "com.airchina.wecompro", name: "国航之翼" },
+      { pkg: "com.zwfw.YueZhengYi", name: "粤政易" },
+      { pkg: "com.cscec.portal", name: "中建门户" },
+      { pkg: "cn.powerchina.pact", name: "中电建" },
     ];
 
     const ALLOWED_SET = new Set(APPS.map((a) => a.pkg));
@@ -370,17 +235,22 @@
 
     function showBanner(text, kind) {
       const el = document.getElementById("banner");
+      if (!text) {
+        el.className = "banner";
+        el.textContent = "";
+        return;
+      }
       el.textContent = text;
       el.className = "banner show" + (kind ? " " + kind : "");
     }
 
-    function updateStatusPill() {
-      const pill = document.getElementById("status-pill");
+    function updateStatus() {
+      const el = document.getElementById("status-text");
       const dirty =
         selectedSet.size !== savedBaselineSet.size ||
         APPS.some((a) => selectedSet.has(a.pkg) !== savedBaselineSet.has(a.pkg));
-      pill.textContent = "已选 " + selectedSet.size + " / " + APPS.length + (dirty ? " · 待保存" : "");
-      pill.className = "status-pill" + (dirty ? " dirty" : "");
+      el.textContent = "已选 " + selectedSet.size + " / " + APPS.length + (dirty ? " · 未保存" : "");
+      el.className = "status-text" + (dirty ? " dirty" : "");
     }
 
     function ksuExec(command, options = {}) {
@@ -415,91 +285,58 @@
       });
     }
 
-    function buildAppRow(app) {
-      const row = document.createElement("label");
-      row.className = "row";
-
-      const meta = document.createElement("div");
-      meta.className = "meta";
-
-      const titleLine = document.createElement("div");
-      titleLine.className = "title-line";
-
-      const nameSpan = document.createElement("span");
-      nameSpan.className = "app-name";
-      nameSpan.textContent = app.name;
-      titleLine.appendChild(nameSpan);
-
-      if (app.badge) {
-        const badge = document.createElement("span");
-        badge.className = "badge " + app.badge.cls;
-        badge.textContent = app.badge.text;
-        titleLine.appendChild(badge);
-      }
-
-      const pkgDiv = document.createElement("div");
-      pkgDiv.className = "pkg";
-      pkgDiv.textContent = app.pkg;
-
-      const descDiv = document.createElement("div");
-      descDiv.className = "desc";
-      descDiv.textContent = app.desc;
-
-      meta.appendChild(titleLine);
-      meta.appendChild(pkgDiv);
-      meta.appendChild(descDiv);
-
-      const sw = document.createElement("div");
-      sw.className = "switch";
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.checked = selectedSet.has(app.pkg);
-      input.addEventListener("change", () => {
-        if (input.checked) {
-          selectedSet.add(app.pkg);
-        } else {
-          selectedSet.delete(app.pkg);
-        }
-        updateStatusPill();
-      });
-
-      const slider = document.createElement("span");
-      slider.className = "slider";
-      sw.appendChild(input);
-      sw.appendChild(slider);
-
-      row.appendChild(meta);
-      row.appendChild(sw);
-      return row;
-    }
-
     function renderList() {
-      const root = document.getElementById("app-groups");
+      const root = document.getElementById("app-list");
       root.innerHTML = "";
-      for (const grp of GROUPS) {
-        const title = document.createElement("div");
-        title.className = "group-title";
-        title.textContent = grp.title;
-        root.appendChild(title);
+      for (const app of APPS) {
+        const row = document.createElement("label");
+        row.className = "row";
 
-        const card = document.createElement("div");
-        card.className = "card";
-        for (const app of APPS.filter((a) => a.group === grp.id)) {
-          card.appendChild(buildAppRow(app));
-        }
-        root.appendChild(card);
+        const meta = document.createElement("div");
+        meta.className = "meta";
+
+        const nameDiv = document.createElement("div");
+        nameDiv.className = "app-name";
+        nameDiv.textContent = app.name;
+
+        const pkgDiv = document.createElement("div");
+        pkgDiv.className = "pkg";
+        pkgDiv.textContent = app.pkg;
+
+        meta.appendChild(nameDiv);
+        meta.appendChild(pkgDiv);
+
+        const sw = document.createElement("div");
+        sw.className = "switch";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = selectedSet.has(app.pkg);
+        input.addEventListener("change", () => {
+          if (input.checked) {
+            selectedSet.add(app.pkg);
+          } else {
+            selectedSet.delete(app.pkg);
+          }
+          showBanner("", "");
+          updateStatus();
+        });
+
+        const slider = document.createElement("span");
+        slider.className = "slider";
+        sw.appendChild(input);
+        sw.appendChild(slider);
+
+        row.appendChild(meta);
+        row.appendChild(sw);
+        root.appendChild(row);
       }
-      updateStatusPill();
+      updateStatus();
     }
 
-    function applyPreset(mode) {
-      if (mode === "all") {
-        selectedSet = new Set(APPS.map((a) => a.pkg));
-      } else if (mode === "none") {
-        selectedSet = new Set();
-      }
+    function setAll(enabled) {
+      selectedSet = enabled ? new Set(APPS.map((a) => a.pkg)) : new Set();
+      showBanner("", "");
       renderList();
-      showBanner("已切换选择（尚未保存，请点击下方保存按钮）", "");
     }
 
     async function loadConfig() {
@@ -521,7 +358,7 @@
         selectedSet = new Set(["com.tencent.mobileqq"]);
         savedBaselineSet = new Set(selectedSet);
         renderList();
-        showBanner("未检测到 KernelSU Root 桥接，当前显示默认配置（仅 QQ）。", "warn");
+        showBanner("未检测到 KernelSU WebUI 接口，当前仅预览默认项。", "warn");
         return;
       }
 
@@ -538,30 +375,22 @@
         }
         selectedSet = parsed;
         savedBaselineSet = new Set(parsed);
-        renderList();
-        showBanner("已加载配置（已启用 " + selectedSet.size + " 个应用）", "ok");
       } else {
         selectedSet = new Set(["com.tencent.mobileqq"]);
         savedBaselineSet = new Set(selectedSet);
-        renderList();
-        showBanner("当前为初始默认配置（仅开启 QQ）", "ok");
       }
+      renderList();
     }
 
-    function setSaving(disabled) {
-      document.getElementById("btn-save").disabled = disabled;
-      document.getElementById("btn-save-stop").disabled = disabled;
-    }
-
-    async function saveConfig(forceStopChanged) {
-      setSaving(true);
+    async function saveConfig() {
+      const btn = document.getElementById("btn-save");
+      btn.disabled = true;
       try {
         const enabledPkgs = APPS.map((a) => a.pkg).filter((p) => selectedSet.has(p) && ALLOWED_SET.has(p));
         const disabledPkgs = APPS.map((a) => a.pkg).filter((p) => !selectedSet.has(p) && ALLOWED_SET.has(p));
         const changedPkgs = APPS.map((a) => a.pkg).filter(
           (p) => selectedSet.has(p) !== savedBaselineSet.has(p)
         );
-        const stopTargets = changedPkgs.length > 0 ? changedPkgs : enabledPkgs;
 
         const printfArgs = ["'# I'\\''m Pad Ultra Zygisk scope'"];
         for (const p of enabledPkgs) {
@@ -603,8 +432,8 @@
           lines.push("done");
         }
 
-        if (forceStopChanged && stopTargets.length > 0) {
-          lines.push("for pkg in " + stopTargets.join(" ") + "; do");
+        if (changedPkgs.length > 0) {
+          lines.push("for pkg in " + changedPkgs.join(" ") + "; do");
           lines.push('  am force-stop "$pkg" >/dev/null 2>&1 || true');
           lines.push("done");
         }
@@ -614,10 +443,10 @@
         const res = await ksuExec(lines.join("\n"));
         if (res.errno === 0 && res.stdout.includes("OK:")) {
           savedBaselineSet = new Set(enabledPkgs);
-          updateStatusPill();
-          const msg = forceStopChanged
-            ? "已保存（启用 " + enabledPkgs.length + " 项），已强行停止 " + stopTargets.length + " 个应用，重新打开即生效"
-            : "已保存（启用 " + enabledPkgs.length + " 项），重开目标 App 后生效";
+          updateStatus();
+          const msg = changedPkgs.length > 0
+            ? "已保存并重置 " + changedPkgs.length + " 个变更应用"
+            : "已保存";
           showBanner(msg, "ok");
           ksuToast(msg);
         } else {
@@ -626,7 +455,7 @@
           ksuToast("保存失败");
         }
       } finally {
-        setSaving(false);
+        btn.disabled = false;
       }
     }
 

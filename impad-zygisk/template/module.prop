@@ -3,5 +3,5 @@ name=${moduleName}
 version=${versionName}
 versionCode=${versionCode}
 author=ezta23x
-description=I'm Pad Ultra — Zygisk 模式。支持全品牌手机 QQ 平板模式与微信等 11 款应用平板协同，可在 KernelSU WebUI 独立开关。
+description=在手机端启用平板多端协同登录（支持 QQ、TIM、微信等 11 款应用，可在 WebUI 按需勾选）。
 #updateJson=

@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="module_desc">多应用平板协同登录（QQ 强烈建议使用 Zygisk 模式零 Hook 防风控）</string>
+    <string name="module_desc">在手机端启用多应用平板协同登录（QQ / TIM 推荐使用 Zygisk 模式）</string>
 </resources>

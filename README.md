@@ -2,84 +2,62 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Android API](https://img.shields.io/badge/API-27%2B-brightgreen.svg)](https://developer.android.com/about/versions/oreo/android-8.1)
-[![Xposed API](https://img.shields.io/badge/Xposed-API%20101%20%2F%20Zygisk-orange.svg)](https://github.com/LSPosed/LSPosed)
-[![GitHub Release](https://img.shields.io/github/v/release/ezta23x/I-Am-Pad-Ultra?label=Release)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
+[![Mode](https://img.shields.io/badge/Mode-Zygisk%20%7C%20LSPosed-orange.svg)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
+[![Release](https://img.shields.io/github/v/release/ezta23x/I-Am-Pad-Ultra?label=Release)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
 
-在手机端开启 **QQ、微信、TIM、企业微信、钉钉、小红书、拼多多** 等 11 款应用平板多端协同登录的 **Zygisk（首选） + LSPosed（兼容）** 双模式模块。
+多数移动应用限制同一账号仅能在一台手机登录，但允许与一台平板同时在线。**I'm Pad Ultra** 让当前手机以平板协同端身份登录目标应用，实现两台手机同时在线与消息同步，同时保留手机端原有的界面布局与设备信息。
 
-> [!IMPORTANT]
-> **强烈建议优先使用 Zygisk 模式（尤其是 QQ 用户）**：
-> 在 LSPosed 中勾选 QQ 无法彻底消除框架自身的注入痕迹，仍可能触发掉线风控。
-> **Zygisk 模式**无需安装 LSPosed 即可独立工作：主流机型上对 QQ 仅在当前进程内无感修改平板属性后立即卸载模块本身（零驻留、零 Hook、不改全局系统属性），并可通过 KernelSU WebUI 自由开关各应用。
+## 实现机制
 
----
+- **QQ / TIM 原生设备信息保持一致**：仅在目标进程内覆盖平板判定所需的系统属性（`ro.build.characteristics` 等）或厂商特征接口，不修改 `Build.MODEL` 等硬件标识字段。在 Zygisk 模式下，小米、华为、荣耀、三星、联想、vivo（带对应属性机型）及原生系统在进程孵化阶段通过写时复制（COW）完成属性覆盖后即刻 `dlclose` 卸载模块，运行期无驻留代码与 ART Hook；OPPO / 一加 / 真我机型自动回退至系统特征接口适配。
+- **微信 / 拼多多界面隔离**：仅在登录与协议初始化调用链放行平板判定，聊天输入栏、屏幕密度、音视频通话及拼多多商品流均维持手机端原生排版。Zygisk 模式下非主进程直接跳过卸载。
+- **方法签名缓存**：微信、钉钉、拼多多及政企客户端首次启动解析方法签名后缓存至应用 `code_cache`，后续冷启动不加载 `DexKit`，并在应用更新或热补丁变更后自动重扫。
 
-## 下载
+## 支持应用与适配基线
 
-- **Zygisk 模块 ZIP（推荐，KernelSU / Magisk Zygisk 刷入）**：[前往 GitHub Releases 下载最新 ZIP](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
-- **LSPosed 模块 APK（免刷模块兼容版）**：[GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases)
+| 应用 | 包名 | 适配验证版本 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **QQ** | `com.tencent.mobileqq` | `9.3.90` | 全品牌手机平板协同登录（推荐 Zygisk 模式） |
+| **TIM** | `com.tencent.tim` | `4.1.0` | 全品牌手机平板协同登录（推荐 Zygisk 模式） |
+| **微信** | `com.tencent.mm` | `8.0.80` | 作为平板同时登录，保持手机界面布局 |
+| **企业微信** | `com.tencent.wework` | `5.0.13` | 开启平板端多设备同时在线 |
+| **钉钉** | `com.alibaba.android.rimet` | `9.0.10` | 开启多端同时登录 |
+| **小红书** | `com.xingin.xhs` | `9.54.1` | 开启平板端多设备登录 |
+| **拼多多** | `com.xunmeng.pinduoduo` | `8.34.0` | 主进程平板登录，保持手机端商品流排版 |
+| **政企定制端** | `com.airchina.wecompro` / `com.zwfw.YueZhengYi` / `com.cscec.portal` / `cn.powerchina.pact` | — | 国航之翼、粤政易、中建门户、中电建平板协同登录 |
 
-## 运行模式对比
+## 运行模式与下载
 
-| 模式 | 安装包 | 适用环境 | QQ 防风控表现 | 应用开关方式 |
-| :--- | :--- | :--- | :--- | :--- |
-| **Zygisk 模式（推荐）** | `impad.ultra-zygisk-*.zip` | KernelSU（ZygiskNext / ReZygisk）或 Magisk Zygisk | **极佳（主流机型零 Hook 无感生效后立即卸载）** | KernelSU WebUI 图形开关（默认仅开 QQ）或编辑 `scope.conf` |
-| **LSPosed 模式** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | 一般（受限于框架注入残留，不建议用于 QQ） | 在 LSPosed 管理器中勾选目标应用 |
+提供 **Zygisk** 与 **LSPosed** 两种安装形态，共用同一套宿主适配代码：
 
-> [!CAUTION]
-> **切勿对同一应用同时启用 Zygisk 与 LSPosed**。已在 Zygisk WebUI 中开启的应用（如 QQ、微信），请在 LSPosed 中保持**取消勾选**。
+| 模式 | 产物 | 运行环境 | 适用说明 |
+| :--- | :--- | :--- | :--- |
+| **Zygisk 模式（推荐）** | [`impad.ultra-zygisk-*.zip`](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) | KernelSU（ZygiskNext / ReZygisk）或 Magisk Zygisk | 免 Xposed 框架独立运行，支持 KernelSU WebUI 勾选应用；**QQ / TIM 用户建议使用此模式** |
+| **LSPosed 模式** | [`impad.ultra-*-release.apk`](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases) | Root + LSPosed / LSPatch | 在 LSPosed 管理器中按需勾选目标应用；因框架自身驻留特征无法由模块消除，不建议用于 QQ / TIM |
 
----
+## 使用方法
 
-## 核心特性
+### Zygisk 模式
+1. 在 KernelSU（需安装 ZygiskNext 或 ReZygisk）或 Magisk（需开启 Zygisk）中刷入 `impad.ultra-zygisk-*.zip` 并重启手机。
+2. 默认仅启用 **QQ**。如需启用其他应用，在 KernelSU 模块列表打开本模块的 **WebUI**，勾选应用后点击 **「保存」** 即可自动停止对应应用使其生效。
+3. 无 WebUI 环境可直接编辑 `/data/adb/modules/impad_ultra_zygisk/scope.conf`（每行一个包名），保存后强行停止目标应用即可生效。
 
-- **全品牌手机 QQ 平板模式**：兼容小米 / Redmi / POCO、华为、荣耀、三星、OPPO / 一加 / 真我、vivo / iQOO、联想及原生类系统，不改手机型号、无需清除 QQ 数据。
-- **微信平板协同且界面零变形**：支持手机作为平板同时登录，聊天输入栏、字体大小与音视频通话界面均保持原生手机布局。
-- **KernelSU WebUI 简洁可控**：Zygisk 版默认仅开启 QQ；可随时在 WebUI 独立开关 11 款支持应用并一键强行停止生效，无需重启手机。
-- **子进程免打扰与防掉线优化**：未启用应用及微信、拼多多后台子进程在 Zygisk 原生层直接卸载跳过，兼顾稳定性与启动速度。
+### LSPosed 模式
+1. 安装 `impad.ultra-*-release.apk` 并在 LSPosed 管理器中启用模块。
+2. 勾选需要启用平板登录的应用，强行停止目标应用后重新打开。
 
----
+## 注意事项
 
-## 支持应用（共 11 款）
+- **避免重复注入**：同一应用请勿同时在 Zygisk WebUI 与 LSPosed 中启用；从 LSPosed 切换至 Zygisk 时请先取消 LSPosed 中的对应勾选。
+- **环境隐藏**：若目标应用包含常规 Root 或模块环境检测，请配合日常隐藏方案（如 Shamiko、Zygisk Assistant、HMA 等）使用。
 
-| 应用 | 包名 | 效果说明 |
-| :--- | :--- | :--- |
-| **QQ** | `com.tencent.mobileqq` | 开启平板协同在线模式，支持全品牌 Android 手机（**强烈推荐 Zygisk 模式**） |
-| **微信** | `com.tencent.mm` | 支持作为平板同时登录，聊天与通话界面保持原生手机布局 |
-| **TIM** | `com.tencent.tim` | 开启平板协同在线模式 |
-| **企业微信** | `com.tencent.wework` | 开启平板设备多端同时登录 |
-| **钉钉** | `com.alibaba.android.rimet` | 开启平板/折叠屏多端同时登录 |
-| **小红书** | `com.xingin.xhs` | 开启平板端协同登录适配 |
-| **拼多多** | `com.xunmeng.pinduoduo` | 仅在主进程开启平板模式判定，避免后台子进程异常掉线 |
-| **国航之翼** | `com.airchina.wecompro` | 开启政企客户端平板多端登录 |
-| **粤政易** | `com.zwfw.YueZhengYi` | 开启政企客户端平板多端登录 |
-| **中建门户** | `com.cscec.portal` | 开启政企客户端平板多端登录 |
-| **中电建** | `cn.powerchina.pact` | 开启政企客户端平板多端登录 |
-
----
-
-## 使用说明
-
-### 1. Zygisk 模式（推荐）
-1. 确保手机已在 KernelSU（安装 ZygiskNext / ReZygisk）或 Magisk 设置中启用 **Zygisk**。
-2. 刷入 `impad.ultra-zygisk-*.zip` 并重启手机。
-3. 模块默认仅开启 **QQ**；如需开启微信或其他应用，在 KernelSU 中打开本模块的 **WebUI** 勾选对应应用，点击 **「保存并强行停止生效」** 即可（无 WebUI 环境也可直接编辑 `/data/adb/modules/impad_ultra_zygisk/scope.conf`，每行一个包名，保存后强行停止对应应用）。
-4. 若此前在 LSPosed 中勾选过相同应用，请务必在 LSPosed 中取消勾选，并在隐藏应用列表（HMA）等工具中保持正常的环境隐藏配置。
-
-### 2. LSPosed 模式（兼容）
-1. 安装 `impad.ultra-*-release.apk`，在 LSPosed 管理器中启用本模块。
-2. 仅勾选需要开启平板模式的应用（**QQ 用户建议改用上面的 Zygisk 模式**）。
-3. 强行停止目标应用后重新打开即可生效。
-
----
-
-## 本地构建
+## 构建
 
 ```bash
-# 运行单元测试并构建 Debug / Release APK
+# 运行单元测试并构建 APK
 ./gradlew testDebugUnitTest assembleDebug assembleRelease
 
-# 使用自定义签名配置构建已签名 Release APK
+# 使用签名配置构建 Release APK
 ./gradlew assembleRelease \
   -PreleaseStoreFile=/path/to/keystore.jks \
   -PreleaseStorePassword=<store-password> \
@@ -87,13 +65,10 @@
   -PreleaseKeyPassword=<key-password>
 ```
 
-Zygisk 模块架构说明、Rust 原生编译与 ZIP 打包步骤参见 [impad-zygisk/README.md](impad-zygisk/README.md)。
+Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](impad-zygisk/README.md)。
 
-## 致谢与协议
+## 致谢与许可
 
-- [Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad) — 初代多应用架构基础
-- [SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad) — 多宿主扩展与 Zygisk 移植架构参考
-- [NKU100/ImPad](https://github.com/NKU100/ImPad) — 枚举校验与原子挂钩思路参考
-- [roro2239/TabletHook](https://github.com/roro2239/TabletHook) — 拼多多与微信平板判定思路参考
+参考与致谢：[Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad)、[SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad)、[NKU100/ImPad](https://github.com/NKU100/ImPad)、[roro2239/TabletHook](https://github.com/roro2239/TabletHook)。
 
-本项目遵循 [GPL-3.0](LICENSE) 开源协议，仅供学习与技术研究。
+本项目基于 [GPL-3.0](LICENSE) 协议开源。

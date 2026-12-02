@@ -7,7 +7,6 @@ import io.github.ezta23x.impadultra.hook.CustomWeWorkHooker
 import io.github.ezta23x.impadultra.hook.DingTalkHooker
 import io.github.ezta23x.impadultra.hook.PddHooker
 import io.github.ezta23x.impadultra.hook.QqHooker
-import io.github.ezta23x.impadultra.hook.TimHooker
 import io.github.ezta23x.impadultra.hook.WeChatHooker
 import io.github.ezta23x.impadultra.hook.WeWorkHooker
 import io.github.ezta23x.impadultra.hook.XhsHooker
@@ -23,7 +22,6 @@ class HookEntrance : XposedModule() {
     // does not get routed to CustomWeWorkHooker.
     internal val hookers: List<AppHooker> = listOf(
         QqHooker(),
-        TimHooker(),
         WeChatHooker(),
         WeWorkHooker(),
         XhsHooker(),

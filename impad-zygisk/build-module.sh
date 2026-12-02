@@ -19,11 +19,10 @@ SONAME=impad_zygisk
 MODULE_ID=impad_ultra_zygisk
 MODULE_NAME="I'm Pad Ultra (Zygisk)"
 AUTHOR="ezta23x"
-DESCRIPTION="I'm Pad Ultra — Zygisk mode. 全品牌手机 QQ 平板模式 + 微信等 11 款应用平板协同，支持 KernelSU WebUI 独立开关。"
-
+DESCRIPTION="在手机端启用平板多端协同登录（支持 QQ、TIM、微信等 11 款应用，可在 WebUI 按需勾选）。"
 VERSION_CODE=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)
 DEFAULT_VER=$(grep -E 'versionName\s*=' "$ROOT/app/build.gradle.kts" | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-VERSION_NAME="${VERSION_NAME:-${DEFAULT_VER:-1.5.1}}"
+VERSION_NAME="${VERSION_NAME:-${DEFAULT_VER:-1.5.2}}"
 
 SO_ARM64="$ZDIR/native/target/aarch64-linux-android/release/libimpad_zygisk.so"
 SO_ARM="$ZDIR/native/target/armv7-linux-androideabi/release/libimpad_zygisk.so"

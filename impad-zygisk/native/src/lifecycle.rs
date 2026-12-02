@@ -165,6 +165,10 @@ fn is_supported_process(nice_name: &str, uid: i32) -> bool {
     SUPPORTED_ROOTS.contains(&root)
 }
 
+fn uses_pad_prop_cow(root: &str) -> bool {
+    matches!(root, "com.tencent.mobileqq" | "com.tencent.tim")
+}
+
 fn host_uses_dexkit(root: &str) -> bool {
     matches!(
         root,
@@ -307,7 +311,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
 
-    if root == "com.tencent.mobileqq" {
+    if uses_pad_prop_cow(root) {
         #[cfg(target_os = "android")]
         {
             use crate::prop_cow::CowOverrideResult;
@@ -349,14 +353,14 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
                 is_ok(vivo_res),
             ) {
                 logi!(
-                    "Zygisk: QQ zero-hook COW ({nice_name}, brand={brand}, mfg={manufacturer}) \
+                    "Zygisk: {root} zero-hook COW ({nice_name}, brand={brand}, mfg={manufacturer}) \
                      char={char_res:?} muiltdisplay={fold_res:?} zui={zui_res:?} vivo={vivo_res:?}"
                 );
                 (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
                 return;
             }
             logi!(
-                "Zygisk: QQ ({nice_name}, brand={brand}, mfg={manufacturer}) enabling system-API hook fallback"
+                "Zygisk: {root} ({nice_name}, brand={brand}, mfg={manufacturer}) enabling system-API hook fallback"
             );
         }
         #[cfg(not(target_os = "android"))]
@@ -607,5 +611,13 @@ mod tests {
         assert!(qq_needs_hook_fallback("OnePlus", "OnePlus", true, false, false));
         assert!(qq_needs_hook_fallback("realme", "realme", true, false, false));
         assert!(qq_needs_hook_fallback("Xiaomi", "Xiaomi", false, false, false));
+    }
+
+    #[test]
+    fn pad_prop_cow_targets_qq_and_tim_only() {
+        assert!(uses_pad_prop_cow("com.tencent.mobileqq"));
+        assert!(uses_pad_prop_cow("com.tencent.tim"));
+        assert!(!uses_pad_prop_cow("com.tencent.mm"));
+        assert!(!uses_pad_prop_cow("com.tencent.wework"));
     }
 }

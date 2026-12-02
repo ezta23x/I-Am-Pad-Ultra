@@ -45,4 +45,14 @@ class QqHookerTest {
         assertNull(QqHooker.resolveOplusFeatureOverride("oplus.hardware.nfc"))
         assertNull(QqHooker.resolveOplusFeatureOverride(null))
     }
+
+    @Test
+    fun isTargetPackage_matchesQqAndTimOnly() {
+        assertTrue(QqHooker.isTargetPackage("com.tencent.mobileqq"))
+        assertTrue(QqHooker.isTargetPackage("com.tencent.tim"))
+        assertFalse(QqHooker.isTargetPackage("com.tencent.mm"))
+        assertFalse(QqHooker.isTargetPackage("com.tencent.wework"))
+        assertFalse(QqHooker.isTargetPackage("com.example.tim"))
+        assertFalse(QqHooker.isTargetPackage(null))
+    }
 }

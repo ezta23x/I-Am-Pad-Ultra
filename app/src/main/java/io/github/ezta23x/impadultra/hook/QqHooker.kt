@@ -12,22 +12,26 @@ import io.github.libxposed.api.XposedModuleInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Multi-brand system-API QQ adapter for `1.5.1`:
- * - Leaves `PadUtil`, `QFixApplicationImpl`, `Build`, `Settings`, `Pandora`, and `DexKit` untouched.
+ * Multi-brand system-API tablet adapter shared by QQ (`com.tencent.mobileqq`) and TIM (`com.tencent.tim`):
+ * - Leaves `PadUtil`, `Build`, `Settings`, `Pandora`, and `DexKit` untouched.
  * - Covers `SystemProperties` (`ro.build.characteristics`, `persist.sys.muiltdisplay_type`,
  *   `ro.config.zui.devicetype`, `ro.vivo.device.type`) plus OEM system-service getters
  *   (`OplusFeatureConfigManager`, `FtDeviceInfo`, `EEBBK` feature flag).
  *
  * Under Zygisk, Xiaomi/Huawei/Honor/Samsung/Lenovo/vivo(when property present)/AOSP devices
  * update `/dev/__properties__` per-process via COW and `dlclose` immediately with zero hooks;
- * OPPO/OnePlus/realme or fallback devices automatically run this minimal system-API adapter.
+ * OPPO/OnePlus/realme or fallback devices run this minimal system-API adapter.
  */
 internal class QqHooker : AppHooker {
 
-    override val name: String = "QQ"
+    override val name: String = "QQ/TIM"
 
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.QQ"
+        internal val TARGET_PACKAGES = setOf(
+            "com.tencent.mobileqq",
+            "com.tencent.tim",
+        )
         internal const val PROP_CHARACTERISTICS = "ro.build.characteristics"
         internal const val PROP_MULTI_DISPLAY_TYPE = "persist.sys.muiltdisplay_type"
         internal const val PROP_ZUI_DEVICE_TYPE = "ro.config.zui.devicetype"
@@ -37,6 +41,12 @@ internal class QqHooker : AppHooker {
         internal const val OPLUS_FEATURE_TABLET = "oplus.hardware.type.tablet"
         internal const val OPLUS_FEATURE_FOLD = "oplus.hardware.type.fold"
         internal const val EEBBK_FEATURE_PAD = "com.eebbk.features.pad"
+
+        internal fun isTargetPackage(packageName: String?): Boolean =
+            packageName != null && (
+                packageName in TARGET_PACKAGES ||
+                    packageName.startsWith("com.tencent.mobileqq.")
+                )
 
         internal fun resolveStringPropertyOverride(key: String?): String? = when (key) {
             PROP_CHARACTERISTICS, PROP_VIVO_DEVICE_TYPE -> VALUE_TABLET
@@ -57,7 +67,7 @@ internal class QqHooker : AppHooker {
     private val hooked = AtomicBoolean(false)
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName.contains("com.tencent.mobileqq")
+        isTargetPackage(param.packageName)
 
     override fun hook(
         module: XposedModule,
