@@ -67,6 +67,8 @@ class ArtHookBridge : IHookBridge {
         }
         if (existingHandle != null) return existingHandle
 
+        ensureStaticClassInitialized(member)
+
         val bridge = generateBridgePair(member)
         val (hookId, registration) = synchronized(ArtHookBridgeRuntime.hookLock) {
             val existingId = ArtHookBridgeRuntime.getHookId(member)
@@ -106,6 +108,7 @@ class ArtHookBridge : IHookBridge {
         ) {
             return false
         }
+        ensureStaticClassInitialized(executable)
         val targetArt = nativeGetArtMethod(executable)
         return if (targetArt == 0L) false else nativeDeoptimizeMethod(targetArt)
     }
@@ -389,6 +392,22 @@ class ArtHookBridge : IHookBridge {
     companion object {
         private const val TAG = "ArtHookBridge"
         private val bridgeCounter = AtomicLong(0L)
+
+        internal fun ensureStaticClassInitialized(member: Member): Boolean {
+            if (!Modifier.isStatic(member.modifiers)) {
+                return true
+            }
+            return runCatching {
+                val declaringClass = member.declaringClass
+                Class.forName(declaringClass.name, true, declaringClass.classLoader)
+                true
+            }.getOrElse { t ->
+                runCatching {
+                    Log.w(TAG, "ensureStaticClassInitialized failed for $member: ${t.message}")
+                }
+                false
+            }
+        }
 
         @JvmStatic private external fun nativeGetArtMethod(executable: Executable): Long
         @JvmStatic private external fun nativeHookMethod(

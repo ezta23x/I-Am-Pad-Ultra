@@ -34,7 +34,7 @@ internal object ArtHookBridgeRuntime {
         val member: Member,
         val backupMethod: Method,
         @Suppress("unused")
-        val dexFile: DexFile,
+        val dexFile: DexFile?,
     ) {
         val callbacks: CopyOnWriteArrayList<PrioritizedCallback> = CopyOnWriteArrayList()
     }
@@ -122,7 +122,7 @@ internal object ArtHookBridgeRuntime {
 
     internal val hookLock = Any()
 
-    fun register(member: Member, backup: Method, dexFile: DexFile): Long {
+    fun register(member: Member, backup: Method, dexFile: DexFile? = null): Long {
         val id = hookIdSeq.incrementAndGet()
         hooks[id] = HookEntry(member, backup, dexFile)
         memberToHookId[member] = id
@@ -188,17 +188,18 @@ internal object ArtHookBridgeRuntime {
             ?: throw IllegalStateException("$TAG: no entry for hookId=$hookId")
         val param = MutableHookParam(entry.member, thisObj, args)
 
-        val snapshot = entry.callbacks.toList()
-        var beforeCount = 0
-        for (pc in snapshot) {
-            if (param.earlyReturn) break
+        val executed = ArrayList<PrioritizedCallback>(entry.callbacks.size)
+        while (!param.earlyReturn) {
+            val pc = entry.callbacks.firstOrNull { candidate ->
+                executed.none { it === candidate }
+            } ?: break
+            executed.add(pc)
             try {
                 param.withCallback(pc) { pc.callback.beforeHookedMember(param) }
             } catch (t: Throwable) {
                 Log.e(TAG, "before callback failed for ${entry.member}", t)
                 param.resetAfterBeforeFailure()
             }
-            beforeCount++
         }
 
         if (!param.earlyReturn) {
@@ -226,8 +227,8 @@ internal object ArtHookBridgeRuntime {
             }
         }
 
-        for (index in beforeCount - 1 downTo 0) {
-            val pc = snapshot[index]
+        for (index in executed.size - 1 downTo 0) {
+            val pc = executed[index]
             val beforeAfter = param.snapshot()
             try {
                 param.withCallback(pc) { pc.callback.afterHookedMember(param) }
