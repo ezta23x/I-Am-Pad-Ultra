@@ -35,6 +35,8 @@
 | **Zygisk 模式（推荐）** | [`impad.ultra-zygisk-*.zip`](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) | KernelSU（ZygiskNext / ReZygisk）或 Magisk Zygisk | 免 Xposed 框架独立运行，支持 KernelSU WebUI 勾选应用；**QQ / TIM 用户建议使用此模式** |
 | **LSPosed 模式** | [`impad.ultra-*-release.apk`](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases) | Root + LSPosed / LSPatch | 在 LSPosed 管理器中按需勾选目标应用；因框架自身驻留特征无法由模块消除，不建议用于 QQ / TIM |
 
+> **模式选择建议**：**QQ / TIM** 优先使用 **Zygisk 模式**（主流机型改完属性即卸载，零 Hook 驻留）；**已安装 LSPosed 的设备**，微信及其他应用可继续留在 **LSPosed 模式**以获得更高稳定性（请勿对同一应用同时启用两种模式）；**未安装 LSPosed 的设备**可直接在 Zygisk WebUI 按需勾选使用。
+
 ## 使用方法
 
 ### Zygisk 模式
