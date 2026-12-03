@@ -65,14 +65,16 @@ internal class QqHooker : AppHooker {
         }
 
         internal fun needsJavaHookFallback(
-            brand: String,
-            manufacturer: String,
+            brand: String?,
+            manufacturer: String?,
             charOk: Boolean,
             zuiOk: Boolean,
             vivoOk: Boolean,
+            foldFailed: Boolean = false,
         ): Boolean {
-            val b = brand.trim().lowercase()
-            val m = manufacturer.trim().lowercase()
+            if (foldFailed) return true
+            val b = brand.orEmpty().trim().lowercase()
+            val m = manufacturer.orEmpty().trim().lowercase()
             if (b in setOf("oppo", "oneplus", "realme", "eebbk")) {
                 return true
             }
@@ -86,15 +88,16 @@ internal class QqHooker : AppHooker {
         }
 
         internal fun needsSystemPropertiesHook(
-            brand: String,
-            manufacturer: String,
+            brand: String?,
+            manufacturer: String?,
             charOk: Boolean,
             zuiOk: Boolean,
             vivoOk: Boolean,
+            foldFailed: Boolean = false,
         ): Boolean {
-            if (!charOk) return true
-            val b = brand.trim().lowercase()
-            val m = manufacturer.trim().lowercase()
+            if (!charOk || foldFailed) return true
+            val b = brand.orEmpty().trim().lowercase()
+            val m = manufacturer.orEmpty().trim().lowercase()
             if (m == "vivo" && !vivoOk) return true
             if (b == "lenovo" && !zuiOk) return true
             return false
@@ -126,13 +129,29 @@ internal class QqHooker : AppHooker {
                     Log.INFO,
                     TAG,
                     "QQ LSPosed COW applied (${processName ?: "unknown"}): " +
-                        "char=${cow.charOk} fold=${cow.foldOk} zui=${cow.zuiOk} vivo=${cow.vivoOk}",
+                        "char=${cow.charOk} fold=${cow.foldOk} zui=${cow.zuiOk} " +
+                        "vivo=${cow.vivoOk} foldFailed=${cow.foldFailed}",
                 )
-                if (!needsJavaHookFallback(Build.BRAND, Build.MANUFACTURER, cow.charOk, cow.zuiOk, cow.vivoOk)) {
+                if (!needsJavaHookFallback(
+                        Build.BRAND,
+                        Build.MANUFACTURER,
+                        cow.charOk,
+                        cow.zuiOk,
+                        cow.vivoOk,
+                        cow.foldFailed,
+                    )
+                ) {
                     module.log(Log.INFO, TAG, "QQ zero-hook COW active (${processName ?: "unknown"})")
                     return
                 }
-                needsSystemPropertiesHook(Build.BRAND, Build.MANUFACTURER, cow.charOk, cow.zuiOk, cow.vivoOk)
+                needsSystemPropertiesHook(
+                    Build.BRAND,
+                    Build.MANUFACTURER,
+                    cow.charOk,
+                    cow.zuiOk,
+                    cow.vivoOk,
+                    cow.foldFailed,
+                )
             } else {
                 module.log(
                     Log.WARN,

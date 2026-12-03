@@ -1,0 +1,104 @@
+name: Bug Report / 问题反馈
+description: 反馈偶发掉线、适配失效或兼容性问题 · Report drops, compatibility, or module issues
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！请按以下模板填写关键环境信息，有助于快速定位跨机型与跨版本问题。
+        Thanks for reporting! Please fill in the environment details below so we can diagnose device- and ROM-specific issues quickly.
+
+  - type: input
+    id: device
+    attributes:
+      label: 手机型号与系统 / Device Model & ROM
+      description: 例如：小米 14 (HyperOS 2)、OPPO Find X8 (ColorOS 15)、Pixel 9 (AOSP)
+      placeholder: e.g. Xiaomi 14 / HyperOS 2.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: android_version
+    attributes:
+      label: Android 版本 / Android Version
+      options:
+        - Android 16
+        - Android 15
+        - Android 14
+        - Android 13
+        - Android 12
+        - Android 11
+        - Android 10
+        - Android 9
+        - Android 8.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: root_env
+    attributes:
+      label: Root 与注入环境 / Root & Framework Environment
+      options:
+        - KernelSU + ZygiskNext
+        - KernelSU + ReZygisk
+        - Magisk + Zygisk
+        - LSPosed / JingMatrix / ReLSPosed
+        - LSPatch
+        - Other (请在下方补充)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 运行模式 / Active Mode
+      options:
+        - Zygisk 模式
+        - LSPosed 模式
+    validations:
+      required: true
+
+  - type: input
+    id: module_version
+    attributes:
+      label: 模块版本 / Module Version
+      placeholder: e.g. v1.5.4
+    validations:
+      required: true
+
+  - type: input
+    id: target_app
+    attributes:
+      label: 目标应用与版本 / Target App & Version
+      description: 请写明具体版本号及渠道（国内版 / Play 版）
+      placeholder: e.g. 微信 8.0.80 / QQ 9.3.90
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: dual_mode_check
+    attributes:
+      label: 互斥与生效自检 / Pre-flight Checklist
+      options:
+        - label: 我确认未对同一应用同时启用 Zygisk 模式与 LSPosed 模式（I confirmed Zygisk and LSPosed are NOT both enabled for the same app）
+          required: true
+        - label: 我已按要求强行停止目标应用，或在刷入/更新 Zygisk 后重启手机（I force-stopped the target app, or rebooted after installing/updating Zygisk）
+          required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Issue Description & Reproduction Steps
+      description: 请说明具体现象（例如：无法弹出平板登录选项、退后台几小时后掉线、提示风控异常等）与复现方式
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志 / Logs（可选，强烈建议提供）
+      description: 可提供 `logcat` 中过滤 `ImPad` / `impadultra` 的关键日志（注意脱敏账号信息）
+      render: shell
+    validations:
+      required: false

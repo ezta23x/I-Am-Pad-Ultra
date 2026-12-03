@@ -18,6 +18,7 @@ internal object PropCowNative {
     internal const val FLAG_FOLD_OK = 1 shl 1
     internal const val FLAG_ZUI_OK = 1 shl 2
     internal const val FLAG_VIVO_OK = 1 shl 3
+    internal const val FLAG_FOLD_FAILED = 1 shl 4
 
     internal data class CowResult(
         val loaded: Boolean,
@@ -25,6 +26,7 @@ internal object PropCowNative {
         val foldOk: Boolean,
         val zuiOk: Boolean,
         val vivoOk: Boolean,
+        val foldFailed: Boolean = false,
     )
 
     private val libraryLoaded = AtomicBoolean(false)
@@ -56,6 +58,7 @@ internal object PropCowNative {
             foldOk = (mask and FLAG_FOLD_OK) != 0,
             zuiOk = (mask and FLAG_ZUI_OK) != 0,
             vivoOk = (mask and FLAG_VIVO_OK) != 0,
+            foldFailed = (mask and FLAG_FOLD_FAILED) != 0,
         )
     }
 

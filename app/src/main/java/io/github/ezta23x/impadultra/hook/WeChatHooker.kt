@@ -14,6 +14,7 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.wrap.DexMethod
+import java.lang.reflect.Executable
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.Continuation
@@ -114,13 +115,29 @@ internal class WeChatHooker : AppHooker {
                     val cachedWorker = cache.tryLoadCached("m_w3", classLoader)
                     if (cachedFoldable != null) {
                         module.hookToReturn(cachedFoldable, true, protective = true)
-                        val deoptWorker = cachedWorker?.let {
-                            runCatching { module.deoptimize(it) }.getOrDefault(false)
-                        } ?: false
+                        val workerClass = cachedWorker?.declaringClass?.name
+                        val foldableClass = cachedFoldable.declaringClass.name
+                        val toDeoptimize = LinkedHashSet<Executable>()
+                        if (cachedWorker != null) {
+                            toDeoptimize.add(cachedWorker)
+                        }
+                        val cachedCallers = cache.tryLoadCachedCallers(CALLERS_CACHE_KEY, classLoader).orEmpty()
+                        for (caller in cachedCallers) {
+                            val cls = caller.declaringClass.name
+                            if (cls == workerClass || cls == foldableClass) {
+                                toDeoptimize.add(caller)
+                            }
+                        }
+                        var deoptimized = 0
+                        for (exec in toDeoptimize) {
+                            if (runCatching { module.deoptimize(exec) }.getOrDefault(false)) {
+                                deoptimized++
+                            }
+                        }
                         module.log(
                             Log.INFO,
                             TAG,
-                            "WeChat :push hooked m_w2 from cache (deoptWorker=$deoptWorker)",
+                            "WeChat :push hooked m_w2 from cache (deoptimized=$deoptimized/${toDeoptimize.size})",
                         )
                         return@runCatching
                     }

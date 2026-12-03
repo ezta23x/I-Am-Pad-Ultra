@@ -23,6 +23,7 @@
 #define FLAG_FOLD_OK (1 << 1)
 #define FLAG_ZUI_OK (1 << 2)
 #define FLAG_VIVO_OK (1 << 3)
+#define FLAG_FOLD_FAILED (1 << 4)
 
 typedef enum {
     COW_UPDATED = 0,
@@ -323,6 +324,7 @@ Java_io_github_ezta23x_impadultra_core_PropCowNative_nativeApplyPadProperties(
     if (is_cow_ok(fold_res)) mask |= FLAG_FOLD_OK;
     if (is_cow_ok(zui_res)) mask |= FLAG_ZUI_OK;
     if (is_cow_ok(vivo_res)) mask |= FLAG_VIVO_OK;
+    if (fold_res == COW_FAILED) mask |= FLAG_FOLD_FAILED;
 
     __android_log_print(
         ANDROID_LOG_INFO,

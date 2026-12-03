@@ -355,6 +355,12 @@ internal class DexMethodCache private constructor(
         return loadCachedMethod(cacheKey, classLoader)
     }
 
+    fun tryLoadCachedCallers(cacheKey: String, classLoader: ClassLoader): List<Executable>? =
+        synchronized(lock) {
+            ensureLoaded()
+            return loadCachedCallers(cacheKey, classLoader)
+        }
+
     fun save(cacheKey: String, dexMethod: DexMethod) = synchronized(lock) {
         ensureLoaded()
         putAndFlush(cacheKey, dexMethod.serialize())
@@ -406,6 +412,7 @@ internal class DexMethodCache private constructor(
 
     private fun loadCachedMethod(cacheKey: String, classLoader: ClassLoader): Method? {
         val serializedMethod = props.getProperty(cacheKey)?.takeIf { it.isNotBlank() } ?: return null
+        if (serializedMethod == OPTIONAL_ABSENT_SENTINEL) return null
         return runCatching {
             DexMethod(serializedMethod).getMethodInstance(classLoader)
         }.onSuccess {

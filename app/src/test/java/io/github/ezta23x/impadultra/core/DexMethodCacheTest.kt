@@ -70,6 +70,8 @@ class DexMethodCacheTest {
 
         val reloaded = DexMethodCache.forTesting(cacheDir, "200_1000_25")
         assertEquals(DexMethodCache.OPTIONAL_ABSENT_SENTINEL, reloaded.getRaw("m_w3"))
+        assertNull(reloaded.tryLoadCached("m_w3", DexMethodCacheTest::class.java.classLoader))
+        assertEquals(DexMethodCache.OPTIONAL_ABSENT_SENTINEL, reloaded.getRaw("m_w3"))
 
         val invalidated = DexMethodCache.forTesting(cacheDir, "201_2000_25")
         assertNull(invalidated.getRaw("m_w3"))

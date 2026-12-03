@@ -85,5 +85,11 @@ class QqHookerTest {
         assertFalse(QqHooker.needsSystemPropertiesHook("vivo", "vivo", true, false, true))
         assertTrue(QqHooker.needsSystemPropertiesHook("Lenovo", "motorola", true, false, false))
         assertFalse(QqHooker.needsSystemPropertiesHook("Lenovo", "motorola", true, true, false))
+
+        assertTrue(QqHooker.needsJavaHookFallback("Xiaomi", "Xiaomi", true, false, false, foldFailed = true))
+        assertTrue(QqHooker.needsSystemPropertiesHook("OPPO", "OPPO", true, false, false, foldFailed = true))
+        assertFalse(QqHooker.needsJavaHookFallback(null, null, true, false, false))
+        assertTrue(QqHooker.needsJavaHookFallback(null, null, false, false, false))
+        assertFalse(QqHooker.needsSystemPropertiesHook(null, null, true, false, false))
     }
 }
