@@ -215,3 +215,23 @@ jobs:
           test -n "$ZIP"
           cp "$ZIP" "impad.ultra-zygisk-${VERSION}.zip"
           gh release upload "$TAG" "impad.ultra-zygisk-${VERSION}.zip" --clobber || true
+      - name: Attach Zygisk module to LSPosed Repo
+        if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+        env:
+          GH_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}
+          SHOP_REPO: Xposed-Modules-Repo/io.github.ezta23x.impadultra
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "LSPOSED_REPO_TOKEN not set; skipping LSPosed repo Zygisk upload."
+            exit 0
+          fi
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_NAME="${VERSION_NAME:-${TAG#v}}"
+          SHOP_TAG="${VERSION_CODE}-${VERSION_NAME}"
+          ZIP=$(ls impad-zygisk/release/*.zip | head -1)
+          test -n "$ZIP"
+          OUT_ZIP="impad.ultra-zygisk-${VERSION_NAME}.zip"
+          cp "$ZIP" "$OUT_ZIP"
+          gh release upload "$SHOP_TAG" "$OUT_ZIP" --repo "$SHOP_REPO" --clobber
