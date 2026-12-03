@@ -1,10 +1,10 @@
-[简体中文](README.md) | [English](README_EN.md)
+[简体中文](README.md) | English
 
 # I'm Pad Ultra
 
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
-[![Android API](https://img.shields.io/badge/API-27%2B-brightgreen.svg)](https://developer.android.com/about/versions/oreo/android-8.1)
-[![Mode](https://img.shields.io/badge/Mode-Zygisk%20%7C%20LSPosed-orange.svg)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
+![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
+![Android API](https://img.shields.io/badge/API-27%2B-brightgreen.svg)
+![Mode](https://img.shields.io/badge/Mode-Zygisk%20%7C%20LSPosed-orange.svg)
 [![Release](https://img.shields.io/github/v/release/ezta23x/I-Am-Pad-Ultra?label=Release)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
 
 Zygisk & LSPosed module to enable Pad / tablet multi-device login on Android phones for QQ, WeChat, TIM, WeCom, DingTalk, Xiaohongshu, and Pinduoduo while keeping native phone layouts and hardware identifiers intact.
@@ -19,11 +19,11 @@ Many mobile apps restrict an account to a single phone while allowing a simultan
 
 ## Modes & Downloads
 
-Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and are available on [GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) and the [LSPosed Modules Repo](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases):
+Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and are available on [GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases) and the [LSPosed Modules Repo](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases):
 
 | Mode | Artifact | Environment | Notes |
 | :--- | :--- | :--- | :--- |
-| **Zygisk Mode** | `impad.ultra-zygisk-*.zip` | KernelSU (ZygiskNext / ReZygisk) or Magisk Zygisk | Standalone without Xposed framework; zero runtime residency for QQ / TIM on mainstream devices and zero overhead for unchecked apps |
+| **Zygisk Mode** | `impad.ultra-zygisk-*.zip` | KernelSU / Magisk Zygisk | Standalone without Xposed framework; zero runtime residency for QQ / TIM on mainstream devices and zero overhead for unchecked apps |
 | **LSPosed Mode** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | Convenient for existing LSPosed setups; framework injection traces remain detectable and may still trigger risk control on QQ / TIM |
 
 > **Do Not Double-Inject**: Either mode works standalone for all supported apps. **Never enable both Zygisk WebUI and LSPosed for the same app simultaneously.**
@@ -48,9 +48,9 @@ Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and 
 ## Installation & Usage
 
 ### Zygisk Mode
-1. Flash `impad.ultra-zygisk-*.zip` in KernelSU (with ZygiskNext or ReZygisk) or Magisk (with Zygisk enabled) and reboot.
-2. Only **QQ** is enabled by default. Open the module **WebUI** in KernelSU, toggle the apps you want, and tap **Save** (`保存`) to automatically force-stop updated apps.
-3. Without WebUI, edit `/data/adb/modules/impad_ultra_zygisk/scope.conf` (one package name per line), save, and force-stop target apps.
+1. Flash `impad.ultra-zygisk-*.zip` in KernelSU with ZygiskNext or ReZygisk, or in Magisk with Zygisk enabled, then reboot.
+2. Only **QQ** is enabled by default. Open the module **WebUI** in KernelSU, toggle the apps you want, and tap **Save** to automatically force-stop updated apps.
+3. Without WebUI, edit `/data/adb/modules/impad_ultra_zygisk/scope.conf`, one package name per line, then save and force-stop target apps.
 
 ### LSPosed Mode
 1. Install `impad.ultra-*-release.apk` and enable the module in LSPosed Manager.
@@ -62,14 +62,14 @@ Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and 
 
 - **Avoid Dual Injection**: Uncheck an app in LSPosed before enabling it in Zygisk WebUI; enabling both modes at once causes conflicts or unexpected logouts.
 - **QQ / TIM Risk Control**: On mainstream devices in Zygisk mode, the module unloads itself immediately after applying property overrides, leaving zero runtime residency. In LSPosed mode, framework-level runtime traces cannot be hidden by the module itself, so Zygisk mode is recommended for QQ / TIM.
-- **Environment Hiding**: Pair with standard hiding setups (e.g., Shamiko, Zygisk Assistant, HMA) if target apps detect Root, mounts, or manager packages.
+- **Environment Hiding**: Pair with standard hiding setups such as Shamiko, Zygisk Assistant, or HMA if target apps detect Root, mounts, or manager packages.
 - **Reporting Issues**: Please submit device model, ROM, active mode, app version, and logs via [GitHub Issues](https://github.com/ezta23x/I-Am-Pad-Ultra/issues).
 
 ---
 
 ## How It Works
 
-- **QQ / TIM**: Leaves `Build.MODEL` and other hardware identifiers untouched. On mainstream devices, both Zygisk and LSPosed modes apply process-local `/dev/__properties__` Copy-On-Write (COW) overrides for tablet detection properties so Native and Java reads match with zero `SystemProperties` hooks (with Zygisk unloading via `dlclose` immediately afterwards). OPPO / OnePlus / realme / EEBBK devices automatically use OEM system-API adapters.
+- **QQ / TIM**: Leaves `Build.MODEL` and other hardware identifiers untouched. On mainstream devices, both Zygisk and LSPosed modes apply process-local `/dev/__properties__` Copy-On-Write overrides for tablet detection properties so Native and Java reads match with zero `SystemProperties` hooks; Zygisk unloads via `dlclose` immediately afterwards. OPPO / OnePlus / realme / EEBBK devices automatically use OEM system-API adapters.
 - **WeChat / Pinduoduo**: WeChat installs hooks right after hot-patch class loading completes and before startup routines run, scoping foldable checks to login and protocol initialization call chains to preserve phone UI while adapting the `:push` process for reliable background reconnection and skipping unrelated subprocesses. Pinduoduo injects only its main process.
 - **Signature Caching**: Hosts requiring obfuscation resolution scan target methods once via `DexKit` and persist descriptors in `code_cache`, skipping DEX scans on subsequent cold starts until host updates or hot-patches invalidate the cache.
 
