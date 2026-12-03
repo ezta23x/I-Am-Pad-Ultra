@@ -19,7 +19,7 @@ Many mobile apps restrict an account to a single phone while allowing a simultan
 
 ## Modes & Downloads
 
-Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and are published to both [GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) and the [LSPosed Modules Repo](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases). The APK ships native libraries for all 4 ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
+Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and are available on [GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) and the [LSPosed Modules Repo](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases):
 
 | Mode | Artifact | Environment | Notes |
 | :--- | :--- | :--- | :--- |
@@ -34,9 +34,9 @@ Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and 
 
 | App | Package Name | Tested Version | Behavior |
 | :--- | :--- | :--- | :--- |
-| **QQ** | `com.tencent.mobileqq` | `9.3.90` | Universal cross-brand tablet co-login without modifying `Build.MODEL` or `Pandora` |
+| **QQ** | `com.tencent.mobileqq` | `9.3.90` | Universal cross-brand tablet co-login while preserving native device info |
 | **TIM** | `com.tencent.tim` | `4.1.0` | Universal cross-brand tablet co-login |
-| **WeChat** | `com.tencent.mm` | `8.0.80` | Companion tablet login while keeping phone UI and `:push` background keep-alive |
+| **WeChat** | `com.tencent.mm` | `8.0.80` | Companion tablet login while keeping phone UI and background keep-alive |
 | **WeCom** | `com.tencent.wework` | `5.0.13` | Enable tablet multi-device co-login |
 | **DingTalk** | `com.alibaba.android.rimet` | `9.0.10` | Enable multi-device login |
 | **Xiaohongshu** | `com.xingin.xhs` | `9.54.1` | Enable tablet multi-device login |
@@ -61,24 +61,24 @@ Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and 
 ## Notes & Troubleshooting
 
 - **Avoid Dual Injection**: Uncheck an app in LSPosed before enabling it in Zygisk WebUI; enabling both modes at once causes conflicts or unexpected logouts.
-- **QQ / TIM Risk Control**: On mainstream devices in Zygisk mode, the module writes process-local COW properties in `preAppSpecialize` and immediately calls `dlclose` to unload itself. In LSPosed mode, framework-level runtime traces cannot be hidden by the module itself, so Zygisk mode is recommended for QQ / TIM.
+- **QQ / TIM Risk Control**: On mainstream devices in Zygisk mode, the module unloads itself immediately after applying property overrides, leaving zero runtime residency. In LSPosed mode, framework-level runtime traces cannot be hidden by the module itself, so Zygisk mode is recommended for QQ / TIM.
 - **Environment Hiding**: Pair with standard hiding setups (e.g., Shamiko, Zygisk Assistant, HMA) if target apps detect Root, mounts, or manager packages.
 - **Reporting Issues**: Please submit device model, ROM, active mode, app version, and logs via [GitHub Issues](https://github.com/ezta23x/I-Am-Pad-Ultra/issues).
 
 ---
 
-## How It Works (For Developers)
+## How It Works
 
-- **Native Device Identity Consistency (QQ / TIM)**: Leaves `Build.MODEL`, `PadUtil`, and `Pandora` untouched. On Xiaomi, Huawei, Honor, Samsung, Lenovo, vivo (with matching props), and AOSP, both Zygisk (`preAppSpecialize`) and LSPosed (`libimpad_cow.so`) apply per-process `/dev/__properties__` Copy-On-Write overrides across 4 target properties so Native and Java reads match with zero `SystemProperties` ART hooks (Zygisk additionally unloads via `dlclose`). OPPO / OnePlus / realme / EEBBK devices automatically use OEM system-API feature adapters.
-- **UI Isolation & WeChat `:push` Keep-Alive**: WeChat hooks install right after Tinker loads patch DEXes (`createDelegate`) and before startup routines run. Call-stack inspection restricts foldable spoofing strictly to auth/protocol call chains (including obfuscated manual-auth classes), while `com.tencent.mm:push` uses a lightweight stack-free hook and unrelated subprocesses (`:appbrand*`, `:tools*`, etc.) are skipped/unloaded. Pinduoduo injects only its main process.
-- **DexKit Signature Caching**: WeChat, DingTalk, Pinduoduo, and custom WeCom clients resolve target methods on first cold start and cache descriptors to `code_cache/.oat_profile_meta`, skipping DexKit on subsequent launches until host updates, Tinker hot-patches, or module upgrades invalidate the fingerprint.
+- **QQ / TIM**: Leaves `Build.MODEL` and other hardware identifiers untouched. On mainstream devices, both Zygisk and LSPosed modes apply process-local `/dev/__properties__` Copy-On-Write (COW) overrides for tablet detection properties so Native and Java reads match with zero `SystemProperties` hooks (with Zygisk unloading via `dlclose` immediately afterwards). OPPO / OnePlus / realme / EEBBK devices automatically use OEM system-API adapters.
+- **WeChat / Pinduoduo**: WeChat installs hooks right after hot-patch class loading completes and before startup routines run, scoping foldable checks to login and protocol initialization call chains to preserve phone UI while adapting the `:push` process for reliable background reconnection and skipping unrelated subprocesses. Pinduoduo injects only its main process.
+- **Signature Caching**: Hosts requiring obfuscation resolution scan target methods once via `DexKit` and persist descriptors in `code_cache`, skipping DEX scans on subsequent cold starts until host updates or hot-patches invalidate the cache.
 
 ---
 
-## Building from Source & Release Policy
+## Building from Source
 
 ```bash
-# Run unit tests and build Debug / Release APKs (all 4 ABIs)
+# Run unit tests and build Debug / Release APKs
 ./gradlew testDebugUnitTest assembleDebug assembleRelease
 
 # Build signed Release APK
@@ -89,8 +89,7 @@ Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and 
   -PreleaseKeyPassword=<key-password>
 ```
 
-- See [impad-zygisk/README.md](impad-zygisk/README.md) for the native Zygisk module architecture and build steps.
-- **Release Channels**: Hyphenated tags (`v*-pre.*`) publish as GitHub **Pre-releases** without syncing to the LSPosed repo; verified stable releases use clean SemVer tags (`vX.Y.Z`) and are built and synced automatically via GitHub Actions.
+See [impad-zygisk/README.md](impad-zygisk/README.md) for the native Zygisk module architecture and build steps.
 
 ---
 
