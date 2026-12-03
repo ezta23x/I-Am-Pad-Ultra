@@ -24,7 +24,7 @@
 | 模式 | 下载产物 | 运行环境 | 适用说明 |
 | :--- | :--- | :--- | :--- |
 | **Zygisk 模式** | `impad.ultra-zygisk-*.zip` | KernelSU / Magisk Zygisk | 免框架独立运行，主流机型下 QQ / TIM 零驻留且无框架注入痕迹，未勾选应用零占用 |
-| **LSPosed 模式** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | 适合已部署 LSPosed 环境的用户；框架自身注入痕迹无法消除，用于 QQ / TIM 仍可能因风控触发下线 |
+| **LSPosed 模式** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | 适合已部署 LSPosed 环境的用户；主流机型下 QQ / TIM 同样零 Hook，但框架自身注入痕迹无法消除，仍可能触发风控 |
 
 > **切勿双开**：两种模式均可单独运行全部支持应用；**同一应用请勿同时在 Zygisk WebUI 与 LSPosed 中启用**。
 
@@ -61,7 +61,8 @@
 ## 常见问题与注意事项
 
 - **避免重复注入**：从 LSPosed 切换至 Zygisk 时，请先在 LSPosed 中取消对应应用的勾选；双模式同时生效同一应用会导致行为异常或掉线。
-- **QQ / TIM 风控说明**：Zygisk 模式下主流机型完成属性覆盖后即刻卸载模块本体，进程内零驻留；而在 LSPosed 模式下，框架自身在进程内的注入痕迹无法消除，若触发风控建议改用 Zygisk 模式。
+- **QQ / TIM 风控说明**：Zygisk 模式下主流机型完成属性覆盖后即刻卸载模块本体，进程内零驻留；LSPosed 模式下主流机型虽同样零方法 Hook，但框架自身注入痕迹无法消除，如遇风控建议改用 Zygisk 模式。
+- **多品牌兼容性说明**：当前主要基于小米真机实测验证，其余品牌按宿主判定逻辑适配；OPPO / 一加 / 真我等需挂钩厂商接口的机型无法零驻留，不同品牌或第三方 ROM 如遇未生效或掉线欢迎附日志反馈。
 - **环境隐藏**：若目标应用存在 Root、挂载或管理器包名检测，请配合 Shamiko、Zygisk Assistant、HMA 等常规隐藏方案使用。
 - **问题反馈**：请先对照上述排查项确认无误后，前往 [GitHub Issues](https://github.com/ezta23x/I-Am-Pad-Ultra/issues) 按模板提交机型、ROM、模式与日志信息。
 
@@ -69,7 +70,7 @@
 
 ## 实现原理
 
-- **QQ / TIM**：不修改 `Build.MODEL` 等硬件标识字段；主流机型在 Zygisk 与 LSPosed 下均采用进程内 `/dev/__properties__` 写时复制覆盖平板判定属性，保证 Native 与 Java 层读取一致且零 `SystemProperties` Hook，其中 Zygisk 模式覆盖完成后即刻 `dlclose` 卸载；OPPO / 一加 / 真我等机型自动使用厂商系统特征接口。
+- **QQ / TIM**：不修改 `Build.MODEL` 等硬件标识字段；主流机型在 Zygisk 与 LSPosed 下均采用进程内 `/dev/__properties__` 写时复制覆盖平板判定属性，保证 Native 与 Java 层读取一致且零方法 Hook，其中 Zygisk 模式覆盖完成后即刻 `dlclose` 卸载；OPPO / 一加 / 真我等机型自动使用厂商系统特征接口。
 - **微信 / 拼多多**：微信在热补丁类加载完成、业务启动任务执行前安装 Hook，通过调用栈将折叠屏判定限定在登录与协议初始化链路以保留手机原生 UI，并同步适配 `:push` 进程保障后台重连与自动认证稳定，跳过无关子进程；拼多多仅注入主进程。
 - **签名缓存**：需要解析混淆方法的宿主首次冷启动通过 `DexKit` 定位并缓存至应用 `code_cache`，后续冷启动免扫 DEX，并在宿主更新或热补丁变化时自动重建。
 

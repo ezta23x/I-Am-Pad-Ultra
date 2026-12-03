@@ -24,7 +24,7 @@ Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and 
 | Mode | Artifact | Environment | Notes |
 | :--- | :--- | :--- | :--- |
 | **Zygisk Mode** | `impad.ultra-zygisk-*.zip` | KernelSU / Magisk Zygisk | Standalone without Xposed framework; zero runtime residency for QQ / TIM on mainstream devices and zero overhead for unchecked apps |
-| **LSPosed Mode** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | Convenient for existing LSPosed setups; framework injection traces remain detectable and may still trigger risk control on QQ / TIM |
+| **LSPosed Mode** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | Convenient for existing LSPosed setups; zero method hooks for QQ / TIM on mainstream devices, though framework injection traces remain detectable and may still trigger risk control |
 
 > **Do Not Double-Inject**: Either mode works standalone for all supported apps. **Never enable both Zygisk WebUI and LSPosed for the same app simultaneously.**
 
@@ -61,7 +61,8 @@ Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and 
 ## Notes & Troubleshooting
 
 - **Avoid Dual Injection**: Uncheck an app in LSPosed before enabling it in Zygisk WebUI; enabling both modes at once causes conflicts or unexpected logouts.
-- **QQ / TIM Risk Control**: On mainstream devices in Zygisk mode, the module unloads itself immediately after applying property overrides, leaving zero runtime residency. In LSPosed mode, framework-level runtime traces cannot be hidden by the module itself, so Zygisk mode is recommended for QQ / TIM.
+- **QQ / TIM Risk Control**: On mainstream devices in Zygisk mode, the module unloads itself immediately after applying property overrides, leaving zero runtime residency. In LSPosed mode, mainstream devices also run with zero method hooks, though framework-level traces cannot be hidden by the module itself; switch to Zygisk if risk control triggers.
+- **Multi-Brand Compatibility**: Primary testing is performed on Xiaomi devices while other brands follow host detection paths; OPPO / OnePlus / realme devices rely on OEM feature-interface hooks and cannot achieve zero residency. Please report issues on other brands or custom ROMs with logs.
 - **Environment Hiding**: Pair with standard hiding setups such as Shamiko, Zygisk Assistant, or HMA if target apps detect Root, mounts, or manager packages.
 - **Reporting Issues**: Please submit device model, ROM, active mode, app version, and logs via [GitHub Issues](https://github.com/ezta23x/I-Am-Pad-Ultra/issues).
 
@@ -69,7 +70,7 @@ Both **Zygisk** and **LSPosed** builds share the same host adaptation logic and 
 
 ## How It Works
 
-- **QQ / TIM**: Leaves `Build.MODEL` and other hardware identifiers untouched. On mainstream devices, both Zygisk and LSPosed modes apply process-local `/dev/__properties__` Copy-On-Write overrides for tablet detection properties so Native and Java reads match with zero `SystemProperties` hooks; Zygisk unloads via `dlclose` immediately afterwards. OPPO / OnePlus / realme / EEBBK devices automatically use OEM system-API adapters.
+- **QQ / TIM**: Leaves `Build.MODEL` and other hardware identifiers untouched. On mainstream devices, both Zygisk and LSPosed modes apply process-local `/dev/__properties__` Copy-On-Write overrides for tablet detection properties so Native and Java reads match with zero method hooks; Zygisk unloads via `dlclose` immediately afterwards. OPPO / OnePlus / realme / EEBBK devices automatically use OEM system-API adapters.
 - **WeChat / Pinduoduo**: WeChat installs hooks right after hot-patch class loading completes and before startup routines run, scoping foldable checks to login and protocol initialization call chains to preserve phone UI while adapting the `:push` process for reliable background reconnection and skipping unrelated subprocesses. Pinduoduo injects only its main process.
 - **Signature Caching**: Hosts requiring obfuscation resolution scan target methods once via `DexKit` and persist descriptors in `code_cache`, skipping DEX scans on subsequent cold starts until host updates or hot-patches invalidate the cache.
 

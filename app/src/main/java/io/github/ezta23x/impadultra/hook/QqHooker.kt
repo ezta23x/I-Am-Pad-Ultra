@@ -49,6 +49,28 @@ internal class QqHooker : AppHooker {
                     packageName.startsWith("com.tencent.mobileqq.")
                 )
 
+        internal fun isTabletCharacteristics(value: String?): Boolean =
+            value?.contains(VALUE_TABLET) == true
+
+        internal fun isZuiPadValue(value: String?): Boolean =
+            value.equals(VALUE_ZUI_PAD, ignoreCase = true) ||
+                value.equals("PAD_WITH_SIM", ignoreCase = true)
+
+        internal fun isVivoTabletValue(value: String?): Boolean =
+            value.equals(VALUE_TABLET, ignoreCase = true)
+
+        internal fun isVivoRuntimeTabletOk(
+            manufacturer: String?,
+            vivoPropOk: Boolean,
+            ftDeviceType: String?,
+        ): Boolean {
+            if (!vivoPropOk) return false
+            if (manufacturer.orEmpty().trim().equals("vivo", ignoreCase = true)) {
+                return ftDeviceType == null || ftDeviceType.equals(VALUE_TABLET, ignoreCase = true)
+            }
+            return true
+        }
+
         internal fun resolveStringPropertyOverride(key: String?): String? = when (key) {
             PROP_CHARACTERISTICS, PROP_VIVO_DEVICE_TYPE -> VALUE_TABLET
             PROP_ZUI_DEVICE_TYPE -> VALUE_ZUI_PAD
@@ -125,19 +147,32 @@ internal class QqHooker : AppHooker {
         val hookSysProps = if (ZygiskRuntimeInfo.processName == null) {
             val cow = PropCowNative.applyPadProperties()
             if (cow.loaded) {
+                val ftDeviceType = if (
+                    cow.vivoOk &&
+                    Build.MANUFACTURER.orEmpty().trim().equals("vivo", ignoreCase = true)
+                ) {
+                    probeFtDeviceType(param.classLoader)
+                } else {
+                    null
+                }
+                val vivoRuntimeOk = isVivoRuntimeTabletOk(
+                    Build.MANUFACTURER,
+                    cow.vivoOk,
+                    ftDeviceType,
+                )
                 module.log(
                     Log.INFO,
                     TAG,
                     "QQ LSPosed COW applied (${processName ?: "unknown"}): " +
                         "char=${cow.charOk} fold=${cow.foldOk} zui=${cow.zuiOk} " +
-                        "vivo=${cow.vivoOk} foldFailed=${cow.foldFailed}",
+                        "vivo=${cow.vivoOk} vivoRt=$vivoRuntimeOk foldFailed=${cow.foldFailed}",
                 )
                 if (!needsJavaHookFallback(
                         Build.BRAND,
                         Build.MANUFACTURER,
                         cow.charOk,
                         cow.zuiOk,
-                        cow.vivoOk,
+                        vivoRuntimeOk,
                         cow.foldFailed,
                     )
                 ) {
@@ -161,7 +196,19 @@ internal class QqHooker : AppHooker {
                 true
             }
         } else {
-            true
+            val live = probeLivePropertyStatus(param.classLoader)
+            if (live != null) {
+                needsSystemPropertiesHook(
+                    Build.BRAND,
+                    Build.MANUFACTURER,
+                    live.charOk,
+                    live.zuiOk,
+                    live.vivoOk,
+                    live.foldFailed,
+                )
+            } else {
+                true
+            }
         }
 
         var installedCount = 0
@@ -230,15 +277,24 @@ internal class QqHooker : AppHooker {
                 false,
                 param.classLoader,
             )
-            val hasFeature = oplusCls.getDeclaredMethod("hasFeature", String::class.java)
-            hasFeature.isAccessible = true
-            module.hook(hasFeature)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept { chain ->
-                    val feature = chain.args.firstOrNull() as? String
-                    resolveOplusFeatureOverride(feature) ?: chain.proceed()
+            oplusCls.declaredMethods
+                .filter { method ->
+                    method.name == "hasFeature" &&
+                        method.parameterTypes.firstOrNull() == String::class.java &&
+                        method.returnType == Boolean::class.javaPrimitiveType
                 }
-            installedCount++
+                .forEach { hasFeature ->
+                    runCatching {
+                        hasFeature.isAccessible = true
+                        module.hook(hasFeature)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept { chain ->
+                                val feature = chain.args.firstOrNull() as? String
+                                resolveOplusFeatureOverride(feature) ?: chain.proceed()
+                            }
+                        installedCount++
+                    }
+                }
         }
 
         runCatching {
@@ -276,8 +332,16 @@ internal class QqHooker : AppHooker {
         }
 
         if (installedCount == 0) {
-            hooked.set(false)
-            module.log(Log.WARN, TAG, "QQ system-API hook installed 0 methods (${processName ?: "unknown"})")
+            if (!hookSysProps) {
+                module.log(
+                    Log.INFO,
+                    TAG,
+                    "QQ COW active without OEM feature manager (${processName ?: "unknown"})",
+                )
+            } else {
+                hooked.set(false)
+                module.log(Log.WARN, TAG, "QQ system-API hook installed 0 methods (${processName ?: "unknown"})")
+            }
         } else {
             module.log(
                 Log.INFO,
@@ -286,6 +350,44 @@ internal class QqHooker : AppHooker {
             )
         }
     }
+
+    @SuppressLint("PrivateApi")
+    private fun probeLivePropertyStatus(classLoader: ClassLoader): PropCowNative.CowResult? =
+        runCatching {
+            val sysPropsClass = Class.forName("android.os.SystemProperties", false, classLoader)
+            val getWithDef = sysPropsClass.getDeclaredMethod(
+                "get",
+                String::class.java,
+                String::class.java,
+            ).apply { isAccessible = true }
+            val getInt = sysPropsClass.getDeclaredMethod(
+                "getInt",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+            ).apply { isAccessible = true }
+
+            val charVal = getWithDef.invoke(null, PROP_CHARACTERISTICS, "") as? String
+            val zuiVal = getWithDef.invoke(null, PROP_ZUI_DEVICE_TYPE, "") as? String
+            val vivoVal = getWithDef.invoke(null, PROP_VIVO_DEVICE_TYPE, "") as? String
+            val foldVal = (getInt.invoke(null, PROP_MULTI_DISPLAY_TYPE, 0) as? Int) ?: 0
+
+            PropCowNative.CowResult(
+                loaded = true,
+                charOk = isTabletCharacteristics(charVal),
+                foldOk = foldVal != 2,
+                zuiOk = isZuiPadValue(zuiVal),
+                vivoOk = isVivoTabletValue(vivoVal),
+                foldFailed = foldVal == 2,
+            )
+        }.getOrNull()
+
+    @SuppressLint("PrivateApi")
+    private fun probeFtDeviceType(classLoader: ClassLoader): String? =
+        runCatching {
+            val ftCls = Class.forName("android.util.FtDeviceInfo", false, classLoader)
+            val getDeviceType = ftCls.getDeclaredMethod("getDeviceType").apply { isAccessible = true }
+            getDeviceType.invoke(null) as? String
+        }.getOrNull()
 
     private fun cleanupQqLegacyTraces(param: XposedModuleInterface.PackageReadyParam) {
         DexMethodCache.cleanupLegacyTraces(

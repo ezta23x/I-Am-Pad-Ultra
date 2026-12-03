@@ -92,4 +92,27 @@ class QqHookerTest {
         assertTrue(QqHooker.needsJavaHookFallback(null, null, false, false, false))
         assertFalse(QqHooker.needsSystemPropertiesHook(null, null, true, false, false))
     }
+
+    @Test
+    fun propValueMatchers_andVivoRuntimeCheck_behaveAsExpected() {
+        assertTrue(QqHooker.isTabletCharacteristics("tablet"))
+        assertTrue(QqHooker.isTabletCharacteristics("nosdcard,tablet"))
+        assertFalse(QqHooker.isTabletCharacteristics("nosdcard"))
+        assertFalse(QqHooker.isTabletCharacteristics(null))
+
+        assertTrue(QqHooker.isZuiPadValue("pad"))
+        assertTrue(QqHooker.isZuiPadValue("PAD_WITH_SIM"))
+        assertFalse(QqHooker.isZuiPadValue("phone"))
+
+        assertTrue(QqHooker.isVivoTabletValue("TABLET"))
+        assertFalse(QqHooker.isVivoTabletValue("phone"))
+
+        assertFalse(QqHooker.isVivoRuntimeTabletOk("vivo", true, "phone"))
+        assertTrue(QqHooker.isVivoRuntimeTabletOk("vivo", true, "tablet"))
+        assertTrue(QqHooker.isVivoRuntimeTabletOk("vivo", true, "TABLET"))
+        assertTrue(QqHooker.isVivoRuntimeTabletOk("vivo", true, null))
+        assertFalse(QqHooker.isVivoRuntimeTabletOk("vivo", false, "tablet"))
+        assertTrue(QqHooker.isVivoRuntimeTabletOk("Xiaomi", true, "phone"))
+        assertFalse(QqHooker.isVivoRuntimeTabletOk("Xiaomi", false, null))
+    }
 }

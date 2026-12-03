@@ -258,7 +258,11 @@ fn qq_needs_hook_fallback(
     char_ok: bool,
     zui_ok: bool,
     vivo_ok: bool,
+    fold_failed: bool,
 ) -> bool {
+    if fold_failed {
+        return true;
+    }
     let b = brand.trim().to_ascii_lowercase();
     let m = manufacturer.trim().to_ascii_lowercase();
     if matches!(b.as_str(), "oppo" | "oneplus" | "realme" | "eebbk") {
@@ -362,6 +366,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
                 is_ok(char_res),
                 is_ok(zui_res),
                 is_ok(vivo_res),
+                fold_res == CowOverrideResult::Failed,
             ) {
                 logi!(
                     "Zygisk: {root} zero-hook COW ({nice_name}, brand={brand}, mfg={manufacturer}) \
@@ -609,19 +614,20 @@ mod tests {
 
     #[test]
     fn qq_hook_fallback_triggers_only_when_brand_or_cow_requires_it() {
-        assert!(!qq_needs_hook_fallback("Xiaomi", "Xiaomi", true, false, false));
-        assert!(!qq_needs_hook_fallback("HUAWEI", "HUAWEI", true, false, false));
-        assert!(!qq_needs_hook_fallback("HONOR", "HONOR", true, false, false));
-        assert!(!qq_needs_hook_fallback("samsung", "samsung", true, false, false));
-        assert!(!qq_needs_hook_fallback("google", "Google", true, false, false));
-        assert!(!qq_needs_hook_fallback("Lenovo", "motorola", true, true, false));
-        assert!(qq_needs_hook_fallback("Lenovo", "motorola", true, false, false));
-        assert!(!qq_needs_hook_fallback("vivo", "vivo", true, false, true));
-        assert!(qq_needs_hook_fallback("vivo", "vivo", true, false, false));
-        assert!(qq_needs_hook_fallback("OPPO", "OPPO", true, false, false));
-        assert!(qq_needs_hook_fallback("OnePlus", "OnePlus", true, false, false));
-        assert!(qq_needs_hook_fallback("realme", "realme", true, false, false));
-        assert!(qq_needs_hook_fallback("Xiaomi", "Xiaomi", false, false, false));
+        assert!(!qq_needs_hook_fallback("Xiaomi", "Xiaomi", true, false, false, false));
+        assert!(!qq_needs_hook_fallback("HUAWEI", "HUAWEI", true, false, false, false));
+        assert!(!qq_needs_hook_fallback("HONOR", "HONOR", true, false, false, false));
+        assert!(!qq_needs_hook_fallback("samsung", "samsung", true, false, false, false));
+        assert!(!qq_needs_hook_fallback("google", "Google", true, false, false, false));
+        assert!(!qq_needs_hook_fallback("Lenovo", "motorola", true, true, false, false));
+        assert!(qq_needs_hook_fallback("Lenovo", "motorola", true, false, false, false));
+        assert!(!qq_needs_hook_fallback("vivo", "vivo", true, false, true, false));
+        assert!(qq_needs_hook_fallback("vivo", "vivo", true, false, false, false));
+        assert!(qq_needs_hook_fallback("OPPO", "OPPO", true, false, false, false));
+        assert!(qq_needs_hook_fallback("OnePlus", "OnePlus", true, false, false, false));
+        assert!(qq_needs_hook_fallback("realme", "realme", true, false, false, false));
+        assert!(qq_needs_hook_fallback("Xiaomi", "Xiaomi", false, false, false, false));
+        assert!(qq_needs_hook_fallback("Xiaomi", "Xiaomi", true, false, false, true));
     }
 
     #[test]
