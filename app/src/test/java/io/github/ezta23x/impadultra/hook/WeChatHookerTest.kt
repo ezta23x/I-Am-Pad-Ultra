@@ -8,6 +8,24 @@ class WeChatHookerTest {
 
     private val workerProfile = "com.tencent.mm.app.s7"
     private val loginUtil = "wc1.h0"
+    private val manualAuth = "pd1.g"
+
+    @Test
+    fun supportedWeChatProcess_allowsMainAndPushAndSkipsOtherSubprocesses() {
+        assertTrue(WeChatHooker.isSupportedWeChatProcess("com.tencent.mm"))
+        assertTrue(WeChatHooker.isSupportedWeChatProcess("com.tencent.mm:push"))
+        assertTrue(WeChatHooker.isSupportedWeChatProcess(null))
+        assertTrue(WeChatHooker.isSupportedWeChatProcess(""))
+
+        assertFalse(WeChatHooker.isSupportedWeChatProcess("com.tencent.mm:appbrand0"))
+        assertFalse(WeChatHooker.isSupportedWeChatProcess("com.tencent.mm:tools"))
+        assertFalse(WeChatHooker.isSupportedWeChatProcess("com.tencent.mm:toolsmp"))
+        assertFalse(WeChatHooker.isSupportedWeChatProcess("com.tencent.mm:sandbox"))
+
+        assertTrue(WeChatHooker.isPushProcess("com.tencent.mm:push"))
+        assertFalse(WeChatHooker.isPushProcess("com.tencent.mm"))
+        assertFalse(WeChatHooker.isPushProcess(null))
+    }
 
     @Test
     fun spoofEnabled_forWorkerProfileAndPadLoginStacks() {
@@ -41,6 +59,30 @@ class WeChatHookerTest {
             "com.tencent.mm.plugin.setting.ui.setting.SettingsSwitchAccountUI",
         )
         assertTrue(WeChatHooker.shouldSpoofFoldableForStack(switchAccountStack, workerProfile, loginUtil))
+
+        val manualAuthStack = sequenceOf(
+            "com.tencent.mm.ui.vk",
+            "pd1.g",
+            "com.tencent.mm.modelbase.s1",
+        )
+        assertTrue(
+            WeChatHooker.shouldSpoofFoldableForStack(
+                classNames = manualAuthStack,
+                workerProfileClass = workerProfile,
+                loginUtilClass = loginUtil,
+                hookedUiClass = "com.tencent.mm.ui.vk",
+                manualAuthClass = manualAuth,
+            ),
+        )
+        assertFalse(
+            WeChatHooker.shouldSpoofFoldableForStack(
+                classNames = manualAuthStack,
+                workerProfileClass = workerProfile,
+                loginUtilClass = loginUtil,
+                hookedUiClass = "com.tencent.mm.ui.vk",
+                manualAuthClass = null,
+            ),
+        )
     }
 
     @Test
@@ -70,7 +112,7 @@ class WeChatHookerTest {
     }
 
     @Test
-    fun spoofEnabled_withLibxposedAndUiWrapperFramesAboveAuthCaller() {
+    fun spoofEnabled_withLibxposedUiWrappersAndDeepFramesAboveWorkerProfile() {
         val lsposedChainStack = sequenceOf(
             "io.github.libxposed.service.XposedBridge",
             "io.github.libxposed.api.XposedInterface",
@@ -103,6 +145,17 @@ class WeChatHookerTest {
         assertTrue(
             WeChatHooker.shouldSpoofFoldableForStack(
                 classNames = lsposedLoginUtilChain,
+                workerProfileClass = workerProfile,
+                loginUtilClass = loginUtil,
+                hookedUiClass = "com.tencent.mm.ui.vk",
+            ),
+        )
+
+        val deepAuthStack = (1..12).asSequence().map { "com.tencent.mm.wrapper.Helper$it" } +
+            sequenceOf("com.tencent.mm.app.s7", "com.tencent.mm.network.j1")
+        assertTrue(
+            WeChatHooker.shouldSpoofFoldableForStack(
+                classNames = deepAuthStack,
                 workerProfileClass = workerProfile,
                 loginUtilClass = loginUtil,
                 hookedUiClass = "com.tencent.mm.ui.vk",

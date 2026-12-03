@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name" translatable="false">I\'m Pad Ultra</string>
-    <string name="module_desc">Enable tablet co-login on mobile phones (Zygisk mode recommended for QQ/TIM).</string>
+    <string name="module_desc">Enable tablet co-login on mobile phones while preserving phone UI layout and device info.</string>
 </resources>

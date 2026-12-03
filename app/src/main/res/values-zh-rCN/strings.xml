@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="module_desc">在手机端启用多应用平板协同登录（QQ / TIM 推荐使用 Zygisk 模式）</string>
+    <string name="module_desc">在手机端启用多应用平板协同登录，保留手机原生界面布局与硬件信息</string>
 </resources>

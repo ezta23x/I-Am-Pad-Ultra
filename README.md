@@ -9,17 +9,17 @@
 
 ## 实现机制
 
-- **QQ / TIM 原生设备信息保持一致**：仅在目标进程内覆盖平板判定所需的系统属性（`ro.build.characteristics` 等）或厂商特征接口，不修改 `Build.MODEL` 等硬件标识字段。在 Zygisk 模式下，小米、华为、荣耀、三星、联想、vivo（带对应属性机型）及原生系统在进程孵化阶段通过写时复制（COW）完成属性覆盖后即刻 `dlclose` 卸载模块，运行期无驻留代码与 ART Hook；OPPO / 一加 / 真我机型自动回退至系统特征接口适配。
-- **微信 / 拼多多界面隔离**：仅在登录与协议初始化调用链放行平板判定，聊天输入栏、屏幕密度、音视频通话及拼多多商品流均维持手机端原生排版。Zygisk 模式下非主进程直接跳过卸载。
+- **QQ / TIM 原生设备信息保持一致**：仅在目标进程内覆盖平板判定所需的系统属性（`ro.build.characteristics` 等）或厂商特征接口，不修改 `Build.MODEL` 等硬件标识字段。小米、华为、荣耀、三星、联想、vivo（带对应属性机型）及原生系统在 Zygisk 与 LSPosed 模式下均采用进程内写时复制（COW）完成属性覆盖，零 `SystemProperties` ART Hook 且 Native / Java 属性读取一致；Zygisk 模式下在 `preAppSpecialize` 完成覆盖后立即 `dlclose` 卸载，运行期无驻留代码。OPPO / 一加 / 真我机型自动启用厂商系统特征接口适配。
+- **微信 / 拼多多界面隔离与后台保活**：微信仅在登录、协议设备类型初始化调用链及 `:push` 后台推送重认证进程放行平板判定，保留聊天输入栏、屏幕密度、音视频通话等手机端原生排版，其余无关子进程（`:appbrand*`、`:tools*` 等）自动跳过；拼多多仅注入主进程，保持手机端商品流排版。
 - **方法签名缓存**：微信、钉钉、拼多多及政企客户端首次启动解析方法签名后缓存至应用 `code_cache`，后续冷启动不加载 `DexKit`，并在应用更新或热补丁变更后自动重扫。
 
 ## 支持应用与适配基线
 
 | 应用 | 包名 | 适配验证版本 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **QQ** | `com.tencent.mobileqq` | `9.3.90` | 全品牌手机平板协同登录（推荐 Zygisk 模式） |
-| **TIM** | `com.tencent.tim` | `4.1.0` | 全品牌手机平板协同登录（推荐 Zygisk 模式） |
-| **微信** | `com.tencent.mm` | `8.0.80` | 作为平板同时登录，保持手机界面布局 |
+| **QQ** | `com.tencent.mobileqq` | `9.3.90` | 全品牌手机平板协同登录 |
+| **TIM** | `com.tencent.tim` | `4.1.0` | 全品牌手机平板协同登录 |
+| **微信** | `com.tencent.mm` | `8.0.80` | 作为平板同时登录，保持手机界面布局与后台保活 |
 | **企业微信** | `com.tencent.wework` | `5.0.13` | 开启平板端多设备同时在线 |
 | **钉钉** | `com.alibaba.android.rimet` | `9.0.10` | 开启多端同时登录 |
 | **小红书** | `com.xingin.xhs` | `9.54.1` | 开启平板端多设备登录 |
@@ -28,14 +28,14 @@
 
 ## 运行模式与下载
 
-提供 **Zygisk** 与 **LSPosed** 两种安装形态，共用同一套宿主适配代码：
+提供 **Zygisk** 与 **LSPosed** 两种安装形态，共用同一套宿主适配代码（[GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) 与 [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases) 均同步提供两种产物）：
 
 | 模式 | 产物 | 运行环境 | 适用说明 |
 | :--- | :--- | :--- | :--- |
-| **Zygisk 模式** | [`impad.ultra-zygisk-*.zip`](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) | KernelSU（ZygiskNext / ReZygisk）或 Magisk Zygisk | 免框架独立运行，主流机型下 QQ / TIM 无模块驻留，未勾选应用零占用；微信等其余应用的稳定性略逊于 LSPosed |
-| **LSPosed 模式** | [`impad.ultra-*-release.apk`](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases) | Root + LSPosed / LSPatch | 微信等应用运行更稳定、占用更低；需安装框架且其注入痕迹无法消除，用于 QQ / TIM 可能因风控被强制下线 |
+| **Zygisk 模式** | `impad.ultra-zygisk-*.zip` | KernelSU（ZygiskNext / ReZygisk）或 Magisk Zygisk | 免框架独立运行，主流机型下 QQ / TIM 零驻留且无框架注入痕迹，未勾选应用零占用 |
+| **LSPosed 模式** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | 适合已部署 LSPosed 环境的用户；框架自身注入痕迹无法消除，用于 QQ / TIM 仍可能触发风控下线 |
 
-**推荐方案**：两种模式均可单独使用；最佳组合为 QQ / TIM 用 Zygisk、其余用 LSPosed，切勿对同一应用同时启用。
+两种模式均可独立运行全部支持应用；同一应用请勿同时在 Zygisk WebUI 与 LSPosed 中启用。
 
 ## 使用方法
 

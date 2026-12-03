@@ -169,6 +169,17 @@ fn uses_pad_prop_cow(root: &str) -> bool {
     matches!(root, "com.tencent.mobileqq" | "com.tencent.tim")
 }
 
+fn should_skip_subprocess(root: &str, nice_name: &str) -> bool {
+    if nice_name == root {
+        return false;
+    }
+    match root {
+        "com.tencent.mm" => nice_name != "com.tencent.mm:push",
+        "com.xunmeng.pinduoduo" => true,
+        _ => false,
+    }
+}
+
 fn host_uses_dexkit(root: &str) -> bool {
     matches!(
         root,
@@ -294,7 +305,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
     }
 
     let root = nice_name.split(':').next().unwrap_or("");
-    if matches!(root, "com.tencent.mm" | "com.xunmeng.pinduoduo") && nice_name != root {
+    if should_skip_subprocess(root, &nice_name) {
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
@@ -619,5 +630,25 @@ mod tests {
         assert!(uses_pad_prop_cow("com.tencent.tim"));
         assert!(!uses_pad_prop_cow("com.tencent.mm"));
         assert!(!uses_pad_prop_cow("com.tencent.wework"));
+    }
+
+    #[test]
+    fn subprocess_filter_keeps_wechat_push_and_skips_other_subprocesses() {
+        assert!(!should_skip_subprocess("com.tencent.mm", "com.tencent.mm"));
+        assert!(!should_skip_subprocess("com.tencent.mm", "com.tencent.mm:push"));
+        assert!(should_skip_subprocess("com.tencent.mm", "com.tencent.mm:appbrand0"));
+        assert!(should_skip_subprocess("com.tencent.mm", "com.tencent.mm:tools"));
+        assert!(!should_skip_subprocess(
+            "com.xunmeng.pinduoduo",
+            "com.xunmeng.pinduoduo"
+        ));
+        assert!(should_skip_subprocess(
+            "com.xunmeng.pinduoduo",
+            "com.xunmeng.pinduoduo:titan"
+        ));
+        assert!(!should_skip_subprocess(
+            "com.tencent.mobileqq",
+            "com.tencent.mobileqq:MSF"
+        ));
     }
 }

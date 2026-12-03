@@ -55,4 +55,35 @@ class QqHookerTest {
         assertFalse(QqHooker.isTargetPackage("com.example.tim"))
         assertFalse(QqHooker.isTargetPackage(null))
     }
+
+    @Test
+    fun needsJavaHookFallback_matchesBrandAndCowRules() {
+        assertFalse(QqHooker.needsJavaHookFallback("Xiaomi", "Xiaomi", true, false, false))
+        assertFalse(QqHooker.needsJavaHookFallback("HUAWEI", "HUAWEI", true, false, false))
+        assertFalse(QqHooker.needsJavaHookFallback("HONOR", "HONOR", true, false, false))
+        assertFalse(QqHooker.needsJavaHookFallback("samsung", "samsung", true, false, false))
+        assertFalse(QqHooker.needsJavaHookFallback("google", "Google", true, false, false))
+        assertFalse(QqHooker.needsJavaHookFallback("Lenovo", "motorola", true, true, false))
+        assertTrue(QqHooker.needsJavaHookFallback("Lenovo", "motorola", true, false, false))
+        assertFalse(QqHooker.needsJavaHookFallback("vivo", "vivo", true, false, true))
+        assertTrue(QqHooker.needsJavaHookFallback("vivo", "vivo", true, false, false))
+        assertTrue(QqHooker.needsJavaHookFallback("OPPO", "OPPO", true, false, false))
+        assertTrue(QqHooker.needsJavaHookFallback("OnePlus", "OnePlus", true, false, false))
+        assertTrue(QqHooker.needsJavaHookFallback("realme", "realme", true, false, false))
+        assertTrue(QqHooker.needsJavaHookFallback("EEBBK", "BBK", true, false, false))
+        assertTrue(QqHooker.needsJavaHookFallback("Xiaomi", "Xiaomi", false, false, false))
+    }
+
+    @Test
+    fun needsSystemPropertiesHook_skipsSysPropsOnOplusWhenCowSucceeded() {
+        assertFalse(QqHooker.needsSystemPropertiesHook("OPPO", "OPPO", true, false, false))
+        assertFalse(QqHooker.needsSystemPropertiesHook("OnePlus", "OnePlus", true, false, false))
+        assertFalse(QqHooker.needsSystemPropertiesHook("realme", "realme", true, false, false))
+        assertFalse(QqHooker.needsSystemPropertiesHook("EEBBK", "BBK", true, false, false))
+        assertTrue(QqHooker.needsSystemPropertiesHook("OPPO", "OPPO", false, false, false))
+        assertTrue(QqHooker.needsSystemPropertiesHook("vivo", "vivo", true, false, false))
+        assertFalse(QqHooker.needsSystemPropertiesHook("vivo", "vivo", true, false, true))
+        assertTrue(QqHooker.needsSystemPropertiesHook("Lenovo", "motorola", true, false, false))
+        assertFalse(QqHooker.needsSystemPropertiesHook("Lenovo", "motorola", true, true, false))
+    }
 }

@@ -105,13 +105,31 @@ val zygiskXposedApi by configurations.creating {
 android {
     namespace = "io.github.ezta23x.impadultra"
     compileSdk = 36
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "io.github.ezta23x.impadultra"
         minSdk = 27
         targetSdk = 36
-        versionCode = 29
-        versionName = "1.5.3"
+        versionCode = 30
+        versionName = "1.5.4"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=none")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     val releaseStorePath = System.getenv("ANDROID_KEYSTORE_FILE")

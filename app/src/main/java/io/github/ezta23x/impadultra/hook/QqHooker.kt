@@ -6,21 +6,22 @@ import android.util.Log
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
+import io.github.ezta23x.impadultra.core.PropCowNative
+import io.github.ezta23x.impadultra.core.ZygiskRuntimeInfo
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Multi-brand system-API tablet adapter shared by QQ (`com.tencent.mobileqq`) and TIM (`com.tencent.tim`):
+ * Multi-brand tablet adapter shared by QQ (`com.tencent.mobileqq`) and TIM (`com.tencent.tim`):
  * - Leaves `PadUtil`, `Build`, `Settings`, `Pandora`, and `DexKit` untouched.
- * - Covers `SystemProperties` (`ro.build.characteristics`, `persist.sys.muiltdisplay_type`,
- *   `ro.config.zui.devicetype`, `ro.vivo.device.type`) plus OEM system-service getters
- *   (`OplusFeatureConfigManager`, `FtDeviceInfo`, `EEBBK` feature flag).
- *
- * Under Zygisk, Xiaomi/Huawei/Honor/Samsung/Lenovo/vivo(when property present)/AOSP devices
- * update `/dev/__properties__` per-process via COW and `dlclose` immediately with zero hooks;
- * OPPO/OnePlus/realme or fallback devices run this minimal system-API adapter.
+ * - Uses per-process `/dev/__properties__` Copy-On-Write (`ro.build.characteristics`,
+ *   `persist.sys.muiltdisplay_type`, `ro.config.zui.devicetype`, `ro.vivo.device.type`)
+ *   under both Zygisk (in `preAppSpecialize` + `dlclose`) and LSPosed (`libimpad_cow.so`),
+ *   so mainstream devices need zero `SystemProperties` ART hooks.
+ * - Falls back to `SystemProperties` or OEM system-service getters (`OplusFeatureConfigManager`,
+ *   `FtDeviceInfo`, `EEBBK`) only when the device/ROM requires them.
  */
 internal class QqHooker : AppHooker {
 
@@ -62,6 +63,42 @@ internal class QqHooker : AppHooker {
             OPLUS_FEATURE_FOLD -> false
             else -> null
         }
+
+        internal fun needsJavaHookFallback(
+            brand: String,
+            manufacturer: String,
+            charOk: Boolean,
+            zuiOk: Boolean,
+            vivoOk: Boolean,
+        ): Boolean {
+            val b = brand.trim().lowercase()
+            val m = manufacturer.trim().lowercase()
+            if (b in setOf("oppo", "oneplus", "realme", "eebbk")) {
+                return true
+            }
+            if (m == "vivo") {
+                return !vivoOk
+            }
+            if (b == "lenovo") {
+                return !zuiOk
+            }
+            return !charOk
+        }
+
+        internal fun needsSystemPropertiesHook(
+            brand: String,
+            manufacturer: String,
+            charOk: Boolean,
+            zuiOk: Boolean,
+            vivoOk: Boolean,
+        ): Boolean {
+            if (!charOk) return true
+            val b = brand.trim().lowercase()
+            val m = manufacturer.trim().lowercase()
+            if (m == "vivo" && !vivoOk) return true
+            if (b == "lenovo" && !zuiOk) return true
+            return false
+        }
     }
 
     private val hooked = AtomicBoolean(false)
@@ -82,61 +119,89 @@ internal class QqHooker : AppHooker {
             return
         }
 
+        val hookSysProps = if (ZygiskRuntimeInfo.processName == null) {
+            val cow = PropCowNative.applyPadProperties()
+            if (cow.loaded) {
+                module.log(
+                    Log.INFO,
+                    TAG,
+                    "QQ LSPosed COW applied (${processName ?: "unknown"}): " +
+                        "char=${cow.charOk} fold=${cow.foldOk} zui=${cow.zuiOk} vivo=${cow.vivoOk}",
+                )
+                if (!needsJavaHookFallback(Build.BRAND, Build.MANUFACTURER, cow.charOk, cow.zuiOk, cow.vivoOk)) {
+                    module.log(Log.INFO, TAG, "QQ zero-hook COW active (${processName ?: "unknown"})")
+                    return
+                }
+                needsSystemPropertiesHook(Build.BRAND, Build.MANUFACTURER, cow.charOk, cow.zuiOk, cow.vivoOk)
+            } else {
+                module.log(
+                    Log.WARN,
+                    TAG,
+                    "QQ native COW unavailable, falling back to Java hooks (${processName ?: "unknown"})",
+                )
+                true
+            }
+        } else {
+            true
+        }
+
         var installedCount = 0
-        runCatching {
-            @SuppressLint("PrivateApi")
-            val sysPropsClass = Class.forName("android.os.SystemProperties", false, param.classLoader)
-
-            val stringHooker = { chain: XposedInterface.Chain ->
-                val key = chain.args.firstOrNull() as? String
-                resolveStringPropertyOverride(key) ?: chain.proceed()
-            }
-
+        if (hookSysProps) {
             runCatching {
-                val getSingle = sysPropsClass.getDeclaredMethod("get", String::class.java)
-                getSingle.isAccessible = true
-                module.hook(getSingle)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(stringHooker)
-                installedCount++
-            }.onFailure {
-                module.log(Log.WARN, TAG, "QQ hook SystemProperties.get(String) failed: ${it.message}")
-            }
+                @SuppressLint("PrivateApi")
+                val sysPropsClass = Class.forName("android.os.SystemProperties", false, param.classLoader)
 
-            runCatching {
-                val getWithDef = sysPropsClass.getDeclaredMethod(
-                    "get",
-                    String::class.java,
-                    String::class.java,
-                )
-                getWithDef.isAccessible = true
-                module.hook(getWithDef)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(stringHooker)
-                installedCount++
-            }.onFailure {
-                module.log(Log.WARN, TAG, "QQ hook SystemProperties.get(String,String) failed: ${it.message}")
-            }
+                val stringHooker = { chain: XposedInterface.Chain ->
+                    val key = chain.args.firstOrNull() as? String
+                    resolveStringPropertyOverride(key) ?: chain.proceed()
+                }
 
-            runCatching {
-                val getInt = sysPropsClass.getDeclaredMethod(
-                    "getInt",
-                    String::class.java,
-                    Int::class.javaPrimitiveType,
-                )
-                getInt.isAccessible = true
-                module.hook(getInt)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept { chain ->
-                        val key = chain.args.firstOrNull() as? String
-                        resolveIntPropertyOverride(key) ?: chain.proceed()
-                    }
-                installedCount++
+                runCatching {
+                    val getSingle = sysPropsClass.getDeclaredMethod("get", String::class.java)
+                    getSingle.isAccessible = true
+                    module.hook(getSingle)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(stringHooker)
+                    installedCount++
+                }.onFailure {
+                    module.log(Log.WARN, TAG, "QQ hook SystemProperties.get(String) failed: ${it.message}")
+                }
+
+                runCatching {
+                    val getWithDef = sysPropsClass.getDeclaredMethod(
+                        "get",
+                        String::class.java,
+                        String::class.java,
+                    )
+                    getWithDef.isAccessible = true
+                    module.hook(getWithDef)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(stringHooker)
+                    installedCount++
+                }.onFailure {
+                    module.log(Log.WARN, TAG, "QQ hook SystemProperties.get(String,String) failed: ${it.message}")
+                }
+
+                runCatching {
+                    val getInt = sysPropsClass.getDeclaredMethod(
+                        "getInt",
+                        String::class.java,
+                        Int::class.javaPrimitiveType,
+                    )
+                    getInt.isAccessible = true
+                    module.hook(getInt)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            val key = chain.args.firstOrNull() as? String
+                            resolveIntPropertyOverride(key) ?: chain.proceed()
+                        }
+                    installedCount++
+                }.onFailure {
+                    module.log(Log.WARN, TAG, "QQ hook SystemProperties.getInt(String,int) failed: ${it.message}")
+                }
             }.onFailure {
-                module.log(Log.WARN, TAG, "QQ hook SystemProperties.getInt(String,int) failed: ${it.message}")
+                module.log(Log.WARN, TAG, "QQ SystemProperties hook failed: ${it.message}")
             }
-        }.onFailure {
-            module.log(Log.WARN, TAG, "QQ SystemProperties hook failed: ${it.message}")
         }
 
         runCatching {
