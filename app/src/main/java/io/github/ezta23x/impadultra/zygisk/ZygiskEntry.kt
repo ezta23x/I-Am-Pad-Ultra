@@ -100,7 +100,6 @@ object ZygiskEntry {
                                 val cl = param.args.getOrNull(0) as? ClassLoader ?: return
                                 val ctx = param.args.getOrNull(2) as? Context ?: return
                                 activateOnce(
-                                    bridge = bridge,
                                     embedded = embedded,
                                     ai = ctx.applicationInfo,
                                     hostLoader = cl,
@@ -131,7 +130,6 @@ object ZygiskEntry {
                             override fun beforeHookedMember(param: IHookBridge.IMemberHookParam) {
                                 val app = param.args.getOrNull(0) as? Application ?: return
                                 activateOnce(
-                                    bridge = bridge,
                                     embedded = embedded,
                                     ai = app.applicationInfo,
                                     hostLoader = app.classLoader,
@@ -159,7 +157,6 @@ object ZygiskEntry {
     }
 
     private fun activateOnce(
-        bridge: IHookBridge,
         embedded: EmbeddedXposedInterface,
         ai: ApplicationInfo?,
         hostLoader: ClassLoader?,
@@ -168,7 +165,7 @@ object ZygiskEntry {
     ) {
         if (ai == null || hostLoader == null || ai.packageName != targetRoot) return
         if (!activatedPackages.add(targetRoot)) return
-        ModuleActivator.start(bridge, embedded, ai, hostLoader, processName)
+        ModuleActivator.start(embedded, ai, hostLoader, processName)
     }
 
     private fun installFinalClassLoaderHook(
@@ -195,7 +192,7 @@ object ZygiskEntry {
                         if (param.throwable != null) return
                         val ai = param.args.getOrNull(1) as? ApplicationInfo ?: return
                         val hostLoader = param.result as? ClassLoader ?: return
-                        activateOnce(bridge, embedded, ai, hostLoader, targetRoot, processName)
+                        activateOnce(embedded, ai, hostLoader, targetRoot, processName)
                     }
                 },
                 priority = 10,

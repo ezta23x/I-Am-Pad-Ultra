@@ -1,14 +1,11 @@
 package io.github.ezta23x.impadultra.hook
 
 import android.util.Log
-import com.highcapable.kavaref.KavaRef.Companion.resolve
-import com.highcapable.kavaref.extension.toClassOrNull
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hasAnyClass
-import io.github.ezta23x.impadultra.core.hookAllToReturn
 import io.github.ezta23x.impadultra.core.hookDexMethodToReturn
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -61,19 +58,7 @@ internal class CustomWeWorkHooker : AppHooker {
                 }
             }.onFailure { err ->
                 module.log(Log.WARN, TAG, "CustomWeWork WwUtil hook failed, trying WeworkServiceImpl: ${err.message}")
-                val serviceImpl = "com.tencent.wework.foundation.impl.WeworkServiceImpl"
-                    .toClassOrNull(context.classLoader)
-                    ?: return@onFailure
-                module.hookAllToReturn(
-                    methods = serviceImpl
-                        .resolve()
-                        .method {
-                            name { it.startsWith("isAndroidPad") }
-                            returnType(Boolean::class)
-                        }.map { it.self },
-                    value = true,
-                    protective = true,
-                )
+                WeWorkHooker.hookServiceImpl(module, context.classLoader)
             }
         }
     }

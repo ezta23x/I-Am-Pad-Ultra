@@ -30,26 +30,10 @@ interface IHookBridge {
     }
 
     interface MemberUnhookHandle {
-        val member: Member
-
-        val callback: IMemberHookCallback
-
-        val isHookActive: Boolean
-
         fun unhook()
     }
 
-    val hookBridgeName: String
-
-    val frameworkName: String
-
-    val frameworkVersion: String
-
-    val frameworkVersionCode: Long
-
     fun hookMethod(member: Member, callback: IMemberHookCallback, priority: Int): MemberUnhookHandle
-
-    val isDeoptimizationSupported: Boolean
 
     fun deoptimize(executable: Executable): Boolean
 
@@ -58,8 +42,4 @@ interface IHookBridge {
     fun <T> invokeOriginalConstructor(ctor: Constructor<T?>, thisObject: T, args: Array<Any?>)
 
     fun <T> newInstanceOrigin(constructor: Constructor<T?>, vararg args: Any): T
-
-    val hookCounter: Long
-
-    val hookedMethods: Set<Member?>?
 }

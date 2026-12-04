@@ -28,16 +28,6 @@ import java.util.concurrent.atomic.AtomicLong
 @Keep
 class ArtHookBridge : IHookBridge {
 
-    override val hookBridgeName: String = "ART 钩子"
-    override val frameworkName: String = "Zygisk"
-    override val frameworkVersion: String = "v1"
-    override val frameworkVersionCode: Long = 1
-    override val isDeoptimizationSupported: Boolean = true
-
-    private val hookCounterInternal = AtomicLong(0L)
-    override val hookCounter: Long get() = hookCounterInternal.get()
-    override val hookedMethods: Set<Member?> get() = ArtHookBridgeRuntime.hookedMembers()
-
     override fun hookMethod(
         member: Member,
         callback: IMemberHookCallback,
@@ -63,7 +53,7 @@ class ArtHookBridge : IHookBridge {
             val existingId = ArtHookBridgeRuntime.getHookId(member)
                 ?: return@synchronized null
             val registration = ArtHookBridgeRuntime.addCallback(existingId, callback, priority)
-            ArtUnhookHandle(member, callback, existingId, registration)
+            ArtUnhookHandle(member, existingId, registration)
         }
         if (existingHandle != null) return existingHandle
 
@@ -91,13 +81,12 @@ class ArtHookBridge : IHookBridge {
                     error("art_hook_method failed (rc=$rc) for $member")
                 }
 
-                hookCounterInternal.incrementAndGet()
                 newId
             }
             id to ArtHookBridgeRuntime.addCallback(id, callback, priority)
         }
 
-        return ArtUnhookHandle(member, callback, hookId, registration)
+        return ArtUnhookHandle(member, hookId, registration)
     }
 
     override fun deoptimize(executable: Executable): Boolean {
@@ -159,7 +148,7 @@ class ArtHookBridge : IHookBridge {
         }
 
         val suffix = java.lang.Long.toHexString(bridgeCounter.incrementAndGet())
-        val fqn = "io.github.ezta23x.impadultra.loader.entry.zygisk.WkBr$suffix"
+        val fqn = "io.github.ezta23x.impadultra.zygisk.WkBr$suffix"
         val descriptor = "L${fqn.replace('.', '/')};"
 
         val dm = DexMaker()
@@ -420,14 +409,12 @@ class ArtHookBridge : IHookBridge {
     }
 
     private inner class ArtUnhookHandle(
-        override val member: Member,
-        override val callback: IMemberHookCallback,
+        private val member: Member,
         private val hookId: Long,
         private val registration: ArtHookBridgeRuntime.PrioritizedCallback,
     ) : MemberUnhookHandle {
 
         @Volatile private var active = true
-        override val isHookActive: Boolean get() = active
 
         override fun unhook() {
             synchronized(ArtHookBridgeRuntime.hookLock) {
@@ -456,7 +443,6 @@ class ArtHookBridge : IHookBridge {
                     return
                 }
                 ArtHookBridgeRuntime.retire(hookId)
-                hookCounterInternal.decrementAndGet()
                 active = false
             }
         }

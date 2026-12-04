@@ -8,6 +8,7 @@ import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookAllToReturn
+import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 
@@ -17,7 +18,7 @@ internal class XhsHooker : AppHooker {
 
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.XHS"
-        private const val TARGET_MODEL = "25097RP43C"
+        private const val PAD_DEVICE_TYPE = "pad"
         private const val DEVICE_INFO_CONTAINER = "com.xingin.adaptation.device.DeviceInfoContainer"
     }
 
@@ -51,26 +52,41 @@ internal class XhsHooker : AppHooker {
                 module.log(Log.WARN, TAG, "XHS DeviceInfoContainer not found")
                 return
             }
-            clazz.resolve().run {
-                val deviceTypeMethods = method { name("getDeviceType") }.map { it.self }
-                val savedDeviceTypeMethods = method { name("getSavedDeviceType") }.map { it.self }
-                val accurateModelMethods = method { name("getDeviceAccurateModel") }.map { it.self }
-
-                module.hookAllToReturn(deviceTypeMethods, "pad", protective = true)
-                module.hookAllToReturn(savedDeviceTypeMethods, "pad", protective = true)
-                module.hookAllToReturn(accurateModelMethods, TARGET_MODEL, protective = true)
-
-                module.log(
-                    Log.INFO,
-                    TAG,
-                    "Installed XHS pad hooks: getDeviceType=${deviceTypeMethods.size}, " +
-                        "getSavedDeviceType=${savedDeviceTypeMethods.size}, " +
-                        "getDeviceAccurateModel=${accurateModelMethods.size}, " +
-                        "model=$TARGET_MODEL",
-                )
-            }
+            installHooksForClass(module, clazz)
         }.onFailure {
             module.log(Log.ERROR, TAG, "Failed to install XHS hooks: ${it.stackTraceToString()}")
+        }
+    }
+
+    internal fun installHooksForClass(module: XposedModule, clazz: Class<*>) {
+        clazz.resolve().run {
+            val deviceTypeMethods = method { name("getDeviceType") }.map { it.self }
+            val savedDeviceTypeMethods = method { name("getSavedDeviceType") }.map { it.self }
+            val predictPadMethods = method { name("predictPad") }.map { it.self }
+            val updateCloudMethods = method {
+                name("updateCloudDeviceType")
+                parameters(String::class)
+            }.map { it.self }
+
+            module.hookAllToReturn(deviceTypeMethods, PAD_DEVICE_TYPE, protective = true)
+            module.hookAllToReturn(savedDeviceTypeMethods, PAD_DEVICE_TYPE, protective = true)
+            module.hookAllToReturn(predictPadMethods, true, protective = true)
+            updateCloudMethods.forEach { method ->
+                module.hook(method)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        chain.proceed(arrayOf<Any>(PAD_DEVICE_TYPE))
+                    }
+            }
+
+            module.log(
+                Log.INFO,
+                TAG,
+                "Installed XHS pad hooks: getDeviceType=${deviceTypeMethods.size}, " +
+                    "getSavedDeviceType=${savedDeviceTypeMethods.size}, " +
+                    "predictPad=${predictPadMethods.size}, " +
+                    "updateCloudDeviceType=${updateCloudMethods.size}",
+            )
         }
     }
 }

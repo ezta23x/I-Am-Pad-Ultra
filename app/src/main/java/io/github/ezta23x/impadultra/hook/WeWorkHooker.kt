@@ -15,20 +15,11 @@ internal class WeWorkHooker : AppHooker {
 
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.WeWork"
-    }
 
-    override fun matchesPackage(packageName: String): Boolean =
-        packageName.contains("com.tencent.wework")
-
-    override fun hook(
-        module: XposedModule,
-        param: XposedModuleInterface.PackageReadyParam,
-        processName: String?,
-    ) {
-        module.afterApplicationAttach(param.classLoader, TAG) { context ->
+        internal fun hookServiceImpl(module: XposedModule, classLoader: ClassLoader) {
             val serviceImpl = "com.tencent.wework.foundation.impl.WeworkServiceImpl"
-                .toClassOrNull(context.classLoader)
-                ?: return@afterApplicationAttach
+                .toClassOrNull(classLoader)
+                ?: return
 
             module.hookAllToReturn(
                 methods = serviceImpl
@@ -40,6 +31,19 @@ internal class WeWorkHooker : AppHooker {
                 value = true,
                 protective = true,
             )
+        }
+    }
+
+    override fun matchesPackage(packageName: String): Boolean =
+        packageName.contains("com.tencent.wework")
+
+    override fun hook(
+        module: XposedModule,
+        param: XposedModuleInterface.PackageReadyParam,
+        processName: String?,
+    ) {
+        module.afterApplicationAttach(param.classLoader, TAG) { context ->
+            hookServiceImpl(module, context.classLoader)
         }
     }
 }

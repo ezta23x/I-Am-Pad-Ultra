@@ -177,51 +177,6 @@ internal class DexMethodCache private constructor(
         }
     }
 
-    /**
-     * Resolves multiple DexKit methods using at most one [DexKitBridge] session on cache miss.
-     *
-     * Either all requested methods resolve cleanly (and newly found descriptors are persisted
-     * together), or an exception is thrown before mutating the cache so callers can hook
-     * atomically without leaving partial hooks active.
-     */
-    fun findOrLoadAll(
-        classLoader: ClassLoader,
-        finders: Map<String, DexKitBridge.() -> DexMethod>,
-    ): Map<String, Method> = synchronized(lock) {
-        ensureLoaded()
-        val resolved = LinkedHashMap<String, Method>(finders.size)
-        val missing = LinkedHashMap<String, DexKitBridge.() -> DexMethod>()
-        for ((key, finder) in finders) {
-            val cached = loadCachedMethod(key, classLoader)
-            if (cached != null) {
-                resolved[key] = cached
-            } else {
-                missing[key] = finder
-            }
-        }
-        if (missing.isNotEmpty()) {
-            DexKitLoader.ensureLoaded()
-            DexKitBridge.create(classLoader, true).use { bridge ->
-                val newlyFound = LinkedHashMap<String, DexMethod>(missing.size)
-                for ((key, finder) in missing) {
-                    newlyFound[key] = bridge.finder()
-                }
-                val newlyResolved = LinkedHashMap<String, Method>(newlyFound.size)
-                for ((key, dexMethod) in newlyFound) {
-                    newlyResolved[key] = dexMethod.getMethodInstance(classLoader)
-                }
-                for ((key, dexMethod) in newlyFound) {
-                    val method = newlyResolved.getValue(key)
-                    resolved[key] = method
-                    props.setProperty(key, dexMethod.serialize())
-                    logger(Log.DEBUG, TAG, "Resolved [$key]: $method")
-                }
-                flushProps()
-            }
-        }
-        return resolved
-    }
-
     internal data class ResolvedHooks(
         val methods: Map<String, Method>,
         val optionalMethods: Map<String, Method?>,
@@ -367,18 +322,6 @@ internal class DexMethodCache private constructor(
     ): List<Executable>? = synchronized(lock) {
         ensureLoaded()
         return loadCachedCallers(cacheKey, classLoader, invalidateOnFailure)
-    }
-
-    fun save(cacheKey: String, dexMethod: DexMethod) = synchronized(lock) {
-        ensureLoaded()
-        putAndFlush(cacheKey, dexMethod.serialize())
-    }
-
-    fun invalidate(cacheKey: String) = synchronized(lock) {
-        ensureLoaded()
-        if (props.remove(cacheKey) != null) {
-            flushProps()
-        }
     }
 
     internal fun getRaw(cacheKey: String): String? = synchronized(lock) {

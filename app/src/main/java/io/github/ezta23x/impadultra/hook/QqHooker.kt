@@ -45,10 +45,7 @@ internal class QqHooker : AppHooker {
         internal const val EEBBK_FEATURE_PAD = "com.eebbk.features.pad"
 
         internal fun isTargetPackage(packageName: String?): Boolean =
-            packageName != null && (
-                packageName.contains("com.tencent.mobileqq") ||
-                    packageName.contains("com.tencent.tim")
-                )
+            packageName != null && TARGET_PACKAGES.any { packageName.contains(it) }
 
         internal fun isTabletCharacteristics(value: String?): Boolean =
             value?.contains(VALUE_TABLET) == true

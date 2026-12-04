@@ -179,8 +179,6 @@ internal object ArtHookBridgeRuntime {
 
     fun getHookId(member: Member): Long? = memberToHookId[member]
 
-    fun hookedMembers(): Set<Member> = memberToHookId.keys.toSet()
-
     @Keep
     @JvmStatic
     fun dispatch(hookId: Long, thisObj: Any?, args: Array<Any?>): Any? {

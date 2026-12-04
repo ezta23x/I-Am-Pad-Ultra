@@ -2,7 +2,6 @@ package io.github.ezta23x.impadultra.zygisk
 
 import android.content.pm.ApplicationInfo
 import android.util.Log
-import io.github.ezta23x.impadultra.bridge.IHookBridge
 import io.github.libxposed.api.XposedModuleInterface
 import java.lang.reflect.Proxy
 
@@ -17,7 +16,6 @@ object ModuleActivator {
 
     @JvmStatic
     fun start(
-        bridge: IHookBridge,
         embedded: EmbeddedXposedInterface,
         appInfo: ApplicationInfo,
         hostLoader: ClassLoader,

@@ -21,6 +21,12 @@ class EmbeddedXposedInterfaceTest {
             voidCalled = true
         }
 
+        var lastUpdatedDeviceType: String? = null
+
+        fun updateCloudDeviceType(deviceType: String) {
+            lastUpdatedDeviceType = deviceType
+        }
+
         companion object {
             @JvmStatic
             fun staticMethod(x: Int): String = "orig-$x"
@@ -37,14 +43,6 @@ class EmbeddedXposedInterfaceTest {
         var originalCalled = false
         var originalCallCount = 0
 
-        override val hookBridgeName: String = "fake"
-        override val frameworkName: String = "fake"
-        override val frameworkVersion: String = "1"
-        override val frameworkVersionCode: Long = 1
-        override val isDeoptimizationSupported: Boolean = false
-        override val hookCounter: Long = 0
-        override val hookedMethods: Set<Member?> = emptySet()
-
         override fun hookMethod(
             member: Member,
             callback: IHookBridge.IMemberHookCallback,
@@ -52,9 +50,6 @@ class EmbeddedXposedInterfaceTest {
         ): IHookBridge.MemberUnhookHandle {
             lastCallback = callback
             return object : IHookBridge.MemberUnhookHandle {
-                override val member: Member = member
-                override val callback: IHookBridge.IMemberHookCallback = callback
-                override val isHookActive: Boolean = true
                 override fun unhook() = Unit
             }
         }
@@ -151,5 +146,23 @@ class EmbeddedXposedInterfaceTest {
         assertNull(param.result)
         assertTrue(param.throwable is IllegalArgumentException)
         assertEquals("host invalid state", param.throwable?.message)
+    }
+
+    @Test
+    fun proceedWithArgs_forwardsReplacedArgumentToOriginalMethod() {
+        val bridge = FakeHookBridge()
+        val xposed = EmbeddedXposedInterface(bridge)
+        val method = Target::class.java.getDeclaredMethod("updateCloudDeviceType", String::class.java)
+
+        xposed.hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept { chain -> chain.proceed(arrayOf<Any>("pad")) }
+
+        val target = Target()
+        val param = TestHookParam(method, target, arrayOf("phone"))
+        bridge.lastCallback!!.beforeHookedMember(param)
+
+        assertNull(param.throwable)
+        assertEquals("pad", target.lastUpdatedDeviceType)
     }
 }

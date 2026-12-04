@@ -13,9 +13,6 @@ internal interface AppHooker {
 
     fun matchesClassLoader(classLoader: ClassLoader?): Boolean = false
 
-    fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        matchesPackage(param.packageName) || matchesClassLoader(param.classLoader)
-
     fun hook(
         module: XposedModule,
         param: XposedModuleInterface.PackageReadyParam,
