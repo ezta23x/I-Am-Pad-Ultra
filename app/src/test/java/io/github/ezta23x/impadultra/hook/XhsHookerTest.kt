@@ -24,9 +24,13 @@ class XhsHookerTest {
 
         fun getDeviceType(): String = "phone"
 
+        fun getDeviceType(fallback: Int): Int = fallback
+
         fun getSavedDeviceType(): String = "phone"
 
         fun predictPad(): Boolean = false
+
+        fun predictPad(flag: Int): Int = flag
 
         fun getDeviceAccurateModel(): String = "24129PN74C"
 
@@ -94,7 +98,7 @@ class XhsHookerTest {
         val target = FakeDeviceInfoContainer()
 
         fun invokeHooked(methodName: String, vararg args: Any?): Any? {
-            val method = clazz.declaredMethods.first { it.name == methodName }
+            val method = clazz.declaredMethods.first { it.name == methodName && it.parameterCount == args.size }
             val callback = bridge.callbacks.getValue(method)
             val param = TestHookParam(method, target, arrayOf(*args))
             callback.beforeHookedMember(param)
@@ -108,6 +112,11 @@ class XhsHookerTest {
 
         invokeHooked("updateCloudDeviceType", "phone")
         assertEquals("pad", target.lastCloudDeviceType)
+
+        val overloadedDeviceType = clazz.getDeclaredMethod("getDeviceType", Int::class.javaPrimitiveType)
+        val overloadedPredictPad = clazz.getDeclaredMethod("predictPad", Int::class.javaPrimitiveType)
+        assertFalse(bridge.callbacks.containsKey(overloadedDeviceType))
+        assertFalse(bridge.callbacks.containsKey(overloadedPredictPad))
 
         val modelMethod = clazz.getDeclaredMethod("getDeviceAccurateModel")
         assertFalse(bridge.callbacks.containsKey(modelMethod))

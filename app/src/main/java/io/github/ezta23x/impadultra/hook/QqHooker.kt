@@ -152,46 +152,13 @@ internal class QqHooker : AppHooker {
         val hookSysProps = if (ZygiskRuntimeInfo.processName == null) {
             val cow = PropCowNative.applyPadProperties()
             if (cow.loaded) {
-                val ftDeviceType = if (
-                    cow.vivoOk &&
-                    Build.MANUFACTURER.orEmpty().trim().equals("vivo", ignoreCase = true)
-                ) {
-                    probeFtDeviceType(param.classLoader)
-                } else {
-                    null
-                }
-                val vivoRuntimeOk = isVivoRuntimeTabletOk(
-                    Build.MANUFACTURER,
-                    cow.vivoOk,
-                    ftDeviceType,
-                )
-                module.log(
-                    Log.INFO,
-                    TAG,
-                    "QQ LSPosed COW applied (${processName ?: "unknown"}): " +
-                        "char=${cow.charOk} fold=${cow.foldOk} zui=${cow.zuiOk} " +
-                        "vivo=${cow.vivoOk} vivoRt=$vivoRuntimeOk foldFailed=${cow.foldFailed}",
-                )
-                if (!needsJavaHookFallback(
-                        Build.BRAND,
-                        Build.MANUFACTURER,
-                        cow.charOk,
-                        cow.zuiOk,
-                        vivoRuntimeOk,
-                        cow.foldFailed,
-                    )
-                ) {
-                    module.log(Log.INFO, TAG, "QQ zero-hook COW active (${processName ?: "unknown"})")
-                    return
-                }
-                needsSystemPropertiesHook(
-                    Build.BRAND,
-                    Build.MANUFACTURER,
-                    cow.charOk,
-                    cow.zuiOk,
-                    cow.vivoOk,
-                    cow.foldFailed,
-                )
+                evaluateCowAndNeedSysProps(
+                    module = module,
+                    classLoader = param.classLoader,
+                    processName = processName,
+                    modeLabel = "LSPosed",
+                    cow = cow,
+                ) ?: return
             } else {
                 module.log(
                     Log.WARN,
@@ -203,14 +170,13 @@ internal class QqHooker : AppHooker {
         } else {
             val live = probeLivePropertyStatus(param.classLoader)
             if (live != null) {
-                needsSystemPropertiesHook(
-                    Build.BRAND,
-                    Build.MANUFACTURER,
-                    live.charOk,
-                    live.zuiOk,
-                    live.vivoOk,
-                    live.foldFailed,
-                )
+                evaluateCowAndNeedSysProps(
+                    module = module,
+                    classLoader = param.classLoader,
+                    processName = processName,
+                    modeLabel = "Zygisk",
+                    cow = live,
+                ) ?: return
             } else {
                 true
             }
@@ -344,7 +310,6 @@ internal class QqHooker : AppHooker {
                     "QQ COW active without OEM feature manager (${processName ?: "unknown"})",
                 )
             } else {
-                hooked.set(false)
                 module.log(Log.WARN, TAG, "QQ system-API hook installed 0 methods (${processName ?: "unknown"})")
             }
         } else {
@@ -354,6 +319,55 @@ internal class QqHooker : AppHooker {
                 "QQ system-API hook installed ($installedCount methods, ${processName ?: "unknown"})",
             )
         }
+    }
+
+    private fun evaluateCowAndNeedSysProps(
+        module: XposedModule,
+        classLoader: ClassLoader,
+        processName: String?,
+        modeLabel: String,
+        cow: PropCowNative.CowResult,
+    ): Boolean? {
+        val ftDeviceType = if (
+            cow.vivoOk &&
+            Build.MANUFACTURER.orEmpty().trim().equals("vivo", ignoreCase = true)
+        ) {
+            probeFtDeviceType(classLoader)
+        } else {
+            null
+        }
+        val vivoRuntimeOk = isVivoRuntimeTabletOk(
+            Build.MANUFACTURER,
+            cow.vivoOk,
+            ftDeviceType,
+        )
+        module.log(
+            Log.INFO,
+            TAG,
+            "QQ $modeLabel COW active (${processName ?: "unknown"}): " +
+                "char=${cow.charOk} fold=${cow.foldOk} zui=${cow.zuiOk} " +
+                "vivo=${cow.vivoOk} vivoRt=$vivoRuntimeOk foldFailed=${cow.foldFailed}",
+        )
+        if (!needsJavaHookFallback(
+                Build.BRAND,
+                Build.MANUFACTURER,
+                cow.charOk,
+                cow.zuiOk,
+                vivoRuntimeOk,
+                cow.foldFailed,
+            )
+        ) {
+            module.log(Log.INFO, TAG, "QQ zero-hook COW active ($modeLabel, ${processName ?: "unknown"})")
+            return null
+        }
+        return needsSystemPropertiesHook(
+            Build.BRAND,
+            Build.MANUFACTURER,
+            cow.charOk,
+            cow.zuiOk,
+            cow.vivoOk,
+            cow.foldFailed,
+        )
     }
 
     @SuppressLint("PrivateApi")

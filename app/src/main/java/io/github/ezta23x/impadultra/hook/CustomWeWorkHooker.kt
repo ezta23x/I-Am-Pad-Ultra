@@ -7,6 +7,7 @@ import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookDexMethodToReturn
+import io.github.ezta23x.impadultra.core.isIgnoredAuxProcess
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import java.lang.reflect.Modifier
@@ -38,6 +39,9 @@ internal class CustomWeWorkHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
+        if (isIgnoredAuxProcess(processName)) {
+            return
+        }
         module.afterApplicationAttach(param.classLoader, TAG) { context ->
             val cache = DexMethodCache(module, context)
             runCatching {

@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.annotation.Keep
 import io.github.ezta23x.impadultra.bridge.IHookBridge
 import io.github.ezta23x.impadultra.core.ZygiskRuntimeInfo
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -129,13 +130,18 @@ object ZygiskEntry {
                         object : IHookBridge.IMemberHookCallback {
                             override fun beforeHookedMember(param: IHookBridge.IMemberHookParam) {
                                 val app = param.args.getOrNull(0) as? Application ?: return
-                                activateOnce(
-                                    embedded = embedded,
-                                    ai = app.applicationInfo,
-                                    hostLoader = app.classLoader,
-                                    targetRoot = targetRoot,
-                                    processName = processName,
-                                )
+                                ZygiskRuntimeInfo.currentApplicationOnCreate = WeakReference(app)
+                                try {
+                                    activateOnce(
+                                        embedded = embedded,
+                                        ai = app.applicationInfo,
+                                        hostLoader = app.classLoader,
+                                        targetRoot = targetRoot,
+                                        processName = processName,
+                                    )
+                                } finally {
+                                    ZygiskRuntimeInfo.currentApplicationOnCreate = null
+                                }
                             }
 
                             override fun afterHookedMember(param: IHookBridge.IMemberHookParam) = Unit

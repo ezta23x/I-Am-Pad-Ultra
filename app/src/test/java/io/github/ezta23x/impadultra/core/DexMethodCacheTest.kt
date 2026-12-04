@@ -133,6 +133,24 @@ class DexMethodCacheTest {
         assertTrue(resolved.optionalMethods.containsKey("m_opt_absent"))
     }
 
+    @Test
+    fun concurrentInstances_mergeKeysInsteadOfClobberingDiskState() {
+        val cacheDir = tempFolder.newFolder("code_cache_merge")
+        val instanceA = DexMethodCache.forTesting(cacheDir, "500_1000_25")
+        val instanceB = DexMethodCache.forTesting(cacheDir, "500_1000_25")
+
+        // Load both instances before either writes, simulating concurrent startup.
+        assertNull(instanceA.getRaw("m_a"))
+        assertNull(instanceB.getRaw("m_b"))
+
+        instanceA.putRaw("m_a", "Lcom/example/A;->a()Z")
+        instanceB.putRaw("m_b", "Lcom/example/B;->b()Z")
+
+        val reloaded = DexMethodCache.forTesting(cacheDir, "500_1000_25")
+        assertEquals("Lcom/example/A;->a()Z", reloaded.getRaw("m_a"))
+        assertEquals("Lcom/example/B;->b()Z", reloaded.getRaw("m_b"))
+    }
+
     @Suppress("unused")
     private class BatchFixture {
         fun sample(): Boolean = true

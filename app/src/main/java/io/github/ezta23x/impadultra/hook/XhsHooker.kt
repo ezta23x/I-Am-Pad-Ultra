@@ -60,9 +60,27 @@ internal class XhsHooker : AppHooker {
 
     internal fun installHooksForClass(module: XposedModule, clazz: Class<*>) {
         clazz.resolve().run {
-            val deviceTypeMethods = runCatching { method { name("getDeviceType") }.map { it.self } }.getOrDefault(emptyList())
-            val savedDeviceTypeMethods = runCatching { method { name("getSavedDeviceType") }.map { it.self } }.getOrDefault(emptyList())
-            val predictPadMethods = runCatching { method { name("predictPad") }.map { it.self } }.getOrDefault(emptyList())
+            val deviceTypeMethods = runCatching {
+                method {
+                    name("getDeviceType")
+                    emptyParameters()
+                    returnType(String::class)
+                }.map { it.self }
+            }.getOrDefault(emptyList())
+            val savedDeviceTypeMethods = runCatching {
+                method {
+                    name("getSavedDeviceType")
+                    emptyParameters()
+                    returnType(String::class)
+                }.map { it.self }
+            }.getOrDefault(emptyList())
+            val predictPadMethods = runCatching {
+                method {
+                    name("predictPad")
+                    emptyParameters()
+                    returnType(Boolean::class)
+                }.map { it.self }
+            }.getOrDefault(emptyList())
             val updateCloudMethods = runCatching {
                 method {
                     name("updateCloudDeviceType")

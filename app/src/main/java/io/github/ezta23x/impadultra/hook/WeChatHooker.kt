@@ -9,7 +9,9 @@ import com.highcapable.kavaref.extension.toClassOrNull
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
+import io.github.ezta23x.impadultra.core.ZygiskRuntimeInfo
 import io.github.ezta23x.impadultra.core.findMethodInHierarchy
+import io.github.ezta23x.impadultra.core.findTinkerAttachMethod
 import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookToReturn
 import io.github.libxposed.api.XposedInterface
@@ -350,27 +352,33 @@ internal class WeChatHooker : AppHooker {
         val foldableUiClass = isFoldableOrTablet.declaringClass.name
 
         val hasAnchors = workerProfileClass != null && loginUtilClass != null
-        module.hookToReturn(checkLoginAsPad, true, protective = true)
-        if (hasAnchors) {
-            module.hook(isFoldableOrTablet)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept { chain ->
-                    if (
-                        shouldSpoofFoldableForStack(
-                            frames = Throwable().stackTrace,
-                            workerProfileClass = workerProfileClass,
-                            loginUtilClass = loginUtilClass,
-                            hookedUiClass = foldableUiClass,
-                            manualAuthClass = manualAuthClass,
-                        )
-                    ) {
-                        true
-                    } else {
-                        chain.proceed()
+        val installedHandles = ArrayList<XposedInterface.HookHandle>(2)
+        try {
+            installedHandles += module.hookToReturn(checkLoginAsPad, true, protective = true)
+            installedHandles += if (hasAnchors) {
+                module.hook(isFoldableOrTablet)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        if (
+                            shouldSpoofFoldableForStack(
+                                frames = Throwable().stackTrace,
+                                workerProfileClass = workerProfileClass,
+                                loginUtilClass = loginUtilClass,
+                                hookedUiClass = foldableUiClass,
+                                manualAuthClass = manualAuthClass,
+                            )
+                        ) {
+                            true
+                        } else {
+                            chain.proceed()
+                        }
                     }
-                }
-        } else {
-            module.hookToReturn(isFoldableOrTablet, true, protective = true)
+            } else {
+                module.hookToReturn(isFoldableOrTablet, true, protective = true)
+            }
+        } catch (t: Throwable) {
+            installedHandles.asReversed().forEach { handle -> runCatching { handle.unhook() } }
+            throw t
         }
 
         var deoptimized = 0
@@ -423,9 +431,15 @@ internal class WeChatHooker : AppHooker {
             }
         }
 
+        val activeApp = ZygiskRuntimeInfo.currentApplicationOnCreate?.get()
+        if (activeApp != null) {
+            tryRun(activeApp, activeApp.classLoader, false)
+            return
+        }
+
         val tinkerApplicationClass = TINKER_APPLICATION_CLASS.toClassOrNull(hostClassLoader)
         if (tinkerApplicationClass != null) {
-            val tinkerAttach = findMethodInHierarchy(tinkerApplicationClass, "onBaseContextAttached")
+            val tinkerAttach = findTinkerAttachMethod(tinkerApplicationClass)
             if (tinkerAttach != null) {
                 runCatching {
                     module.hook(tinkerAttach)

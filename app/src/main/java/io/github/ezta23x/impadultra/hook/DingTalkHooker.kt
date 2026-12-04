@@ -8,6 +8,7 @@ import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookToReturn
+import io.github.ezta23x.impadultra.core.isIgnoredAuxProcess
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -170,6 +171,9 @@ internal class DingTalkHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
+        if (isIgnoredAuxProcess(processName)) {
+            return
+        }
         module.afterApplicationAttach(param.classLoader, TAG) { context ->
             val cache = DexMethodCache(module, context)
             val resolved = cache.findOrLoadBatch(

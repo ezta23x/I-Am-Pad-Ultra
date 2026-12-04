@@ -9,9 +9,11 @@ import io.github.libxposed.api.XposedModule
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.wrap.DexMethod
 import java.io.File
+import java.io.RandomAccessFile
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.Properties
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * File-backed, host-version-aware cache for resolved DexKit method descriptors.
@@ -37,9 +39,17 @@ internal class DexMethodCache private constructor(
     companion object {
         private const val TAG = "DexMethodCache"
         internal const val CACHE_FILE_NAME = ".oat_profile_meta"
+        internal const val LOCK_FILE_NAME = ".oat_profile_meta.lock"
         private const val KEY_FINGERPRINT = "_fp"
         internal const val EMPTY_LIST_SENTINEL = "_empty_"
         internal const val OPTIONAL_ABSENT_SENTINEL = "_absent_"
+        private val processLocks = ConcurrentHashMap<String, Any>()
+
+        private fun processLockFor(file: File?): Any {
+            if (file == null) return Any()
+            val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+            return processLocks.computeIfAbsent(key) { Any() }
+        }
 
         internal fun encodeExecutableDescriptors(descriptors: List<String>): String =
             if (descriptors.isEmpty()) EMPTY_LIST_SENTINEL else descriptors.joinToString("|")
@@ -69,6 +79,7 @@ internal class DexMethodCache private constructor(
 
                 if (removeMethodCache) {
                     File(codeCache, CACHE_FILE_NAME).takeIf { it.exists() }?.delete()
+                    File(codeCache, LOCK_FILE_NAME).takeIf { it.exists() }?.delete()
                 }
                 codeCache.listFiles()?.forEach { file ->
                     if (file.name.startsWith(".oat_rt_")) {
@@ -179,8 +190,10 @@ internal class DexMethodCache private constructor(
         }
     }
 
-    private val lock = Any()
+    private val lock: Any = processLockFor(cacheFile)
     private val props = Properties()
+    private val dirtyEntries = LinkedHashMap<String, String>()
+    private val removedKeys = LinkedHashSet<String>()
 
     @Volatile
     private var initialized = false
@@ -294,7 +307,7 @@ internal class DexMethodCache private constructor(
                 }
             }
 
-            props.setProperty(
+            recordProperty(
                 callersCacheKey,
                 encodeExecutableDescriptors(callerExecutables.keys.toList()),
             )
@@ -376,12 +389,12 @@ internal class DexMethodCache private constructor(
         allOptionalMethods.putAll(newlyResolvedOptional)
 
         for ((key, dexMethod) in newlyFound) {
-            props.setProperty(key, dexMethod.serialize())
+            recordProperty(key, dexMethod.serialize())
             logger(Log.DEBUG, TAG, "Resolved [$key]: ${newlyResolved.getValue(key)}")
         }
         for ((key, dexMethod) in newlyFoundOptional) {
             val method = newlyResolvedOptional[key]
-            props.setProperty(
+            recordProperty(
                 key,
                 if (method != null && dexMethod != null) dexMethod.serialize() else OPTIONAL_ABSENT_SENTINEL,
             )
@@ -419,6 +432,18 @@ internal class DexMethodCache private constructor(
         putAndFlush(cacheKey, value)
     }
 
+    private fun recordProperty(key: String, value: String) {
+        props.setProperty(key, value)
+        removedKeys.remove(key)
+        dirtyEntries[key] = value
+    }
+
+    private fun removeProperty(key: String) {
+        props.remove(key)
+        dirtyEntries.remove(key)
+        removedKeys.add(key)
+    }
+
     private fun ensureLoaded() {
         if (initialized) return
         val file = cacheFile
@@ -433,6 +458,8 @@ internal class DexMethodCache private constructor(
         val savedFingerprint = props.getProperty(KEY_FINGERPRINT)
         if (savedFingerprint != hostFingerprint) {
             props.clear()
+            dirtyEntries.clear()
+            removedKeys.clear()
             props.setProperty(KEY_FINGERPRINT, hostFingerprint)
             flushProps()
             if (savedFingerprint != null) {
@@ -459,7 +486,7 @@ internal class DexMethodCache private constructor(
             logger(Log.DEBUG, TAG, "Cache hit [$cacheKey]: $it")
         }.onFailure {
             if (invalidateOnFailure) {
-                props.remove(cacheKey)
+                removeProperty(cacheKey)
                 flushProps()
                 logger(
                     Log.WARN,
@@ -495,7 +522,7 @@ internal class DexMethodCache private constructor(
             }.getOrNull()
             if (exec == null) {
                 if (invalidateOnFailure) {
-                    props.remove(cacheKey)
+                    removeProperty(cacheKey)
                     flushProps()
                     logger(Log.WARN, TAG, "Cached callers invalid [$cacheKey], falling back to DexKit")
                 }
@@ -507,8 +534,20 @@ internal class DexMethodCache private constructor(
     }
 
     private fun putAndFlush(key: String, value: String) {
-        props.setProperty(key, value)
+        recordProperty(key, value)
         flushProps()
+    }
+
+    private inline fun withBestEffortFileLock(parent: File?, block: () -> Unit) {
+        val lockFile = parent?.let { File(it, LOCK_FILE_NAME) }
+        val raf = lockFile?.let { runCatching { RandomAccessFile(it, "rw") }.getOrNull() }
+        val fileLock = raf?.let { runCatching { it.channel.lock() }.getOrNull() }
+        try {
+            block()
+        } finally {
+            runCatching { fileLock?.release() }
+            runCatching { raf?.close() }
+        }
     }
 
     private fun flushProps() {
@@ -518,20 +557,42 @@ internal class DexMethodCache private constructor(
             if (parent != null && !parent.exists()) {
                 parent.mkdirs()
             }
-            val tmp = File(
-                parent,
-                "${file.name}.${android.os.Process.myPid()}.${Thread.currentThread().id}.tmp",
-            )
-            try {
-                tmp.outputStream().buffered().use { out ->
-                    props.store(out, null)
+            withBestEffortFileLock(parent) {
+                val merged = Properties()
+                if (file.isFile) {
+                    val diskProps = Properties()
+                    val loaded = runCatching {
+                        file.inputStream().buffered().use { diskProps.load(it) }
+                        true
+                    }.getOrDefault(false)
+                    if (loaded && diskProps.getProperty(KEY_FINGERPRINT) == hostFingerprint) {
+                        merged.putAll(diskProps)
+                    }
                 }
-                if (!tmp.renameTo(file)) {
-                    tmp.copyTo(file, overwrite = true)
-                }
-            } finally {
-                if (tmp.exists()) {
-                    tmp.delete()
+                removedKeys.forEach { merged.remove(it) }
+                dirtyEntries.forEach { (k, v) -> merged.setProperty(k, v) }
+                merged.setProperty(KEY_FINGERPRINT, hostFingerprint)
+
+                val tmp = File(
+                    parent,
+                    "${file.name}.${android.os.Process.myPid()}.${Thread.currentThread().id}.tmp",
+                )
+                try {
+                    tmp.outputStream().buffered().use { out ->
+                        merged.store(out, null)
+                    }
+                    if (tmp.renameTo(file)) {
+                        props.clear()
+                        props.putAll(merged)
+                        dirtyEntries.clear()
+                        removedKeys.clear()
+                    } else {
+                        logger(Log.WARN, TAG, "Failed to atomically replace cache file")
+                    }
+                } finally {
+                    if (tmp.exists()) {
+                        tmp.delete()
+                    }
                 }
             }
         }.onFailure {

@@ -1,5 +1,7 @@
 package io.github.ezta23x.impadultra.core
 
+import android.app.Application
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -11,6 +13,9 @@ internal object ZygiskRuntimeInfo {
 
     @Volatile
     var dexKitRegistered: Boolean = false
+
+    @Volatile
+    var currentApplicationOnCreate: WeakReference<Application>? = null
 }
 
 /**

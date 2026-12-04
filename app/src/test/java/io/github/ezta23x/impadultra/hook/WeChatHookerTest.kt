@@ -196,7 +196,7 @@ class WeChatHookerTest {
     }
 
     @Test
-    fun findMethodInHierarchy_findsInheritedMethodAndReturnsNullWhenAbsent() {
+    fun findMethodInHierarchy_findsInheritedMethodSkipsStaticAndChecksAuxProcesses() {
         val inherited = io.github.ezta23x.impadultra.core.findMethodInHierarchy(
             SubFixture::class.java,
             "onBaseContextAttached",
@@ -206,12 +206,32 @@ class WeChatHookerTest {
         assertTrue(
             io.github.ezta23x.impadultra.core.findMethodInHierarchy(
                 SubFixture::class.java,
+                "staticHelper",
+            ) == null,
+        )
+        assertTrue(
+            io.github.ezta23x.impadultra.core.findMethodInHierarchy(
+                SubFixture::class.java,
                 "createDelegate",
             ) == null,
         )
+
+        assertTrue(io.github.ezta23x.impadultra.core.isIgnoredAuxProcess("com.alibaba.android.rimet:gpu_process"))
+        assertTrue(io.github.ezta23x.impadultra.core.isIgnoredAuxProcess("com.alibaba.android.rimet:dex2oat"))
+        assertTrue(io.github.ezta23x.impadultra.core.isIgnoredAuxProcess("com.alibaba.android.rimet:sandboxed_process0"))
+        assertTrue(io.github.ezta23x.impadultra.core.isIgnoredAuxProcess("com.alibaba.android.rimet:normal_render_proc0"))
+        assertFalse(io.github.ezta23x.impadultra.core.isIgnoredAuxProcess("com.alibaba.android.rimet"))
+        assertFalse(io.github.ezta23x.impadultra.core.isIgnoredAuxProcess("com.alibaba.android.rimet:push"))
+        assertFalse(io.github.ezta23x.impadultra.core.isIgnoredAuxProcess("com.alibaba.android.rimet:channel"))
     }
 
     private open class BaseFixture {
+        companion object {
+            @JvmStatic
+            @Suppress("unused")
+            fun staticHelper() = Unit
+        }
+
         @Suppress("unused")
         open fun onBaseContextAttached(tag: String) = Unit
     }
