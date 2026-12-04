@@ -45,7 +45,7 @@
 | **TIM** | `com.tencent.tim` | `4.1.0` | 全品牌手机平板协同登录 |
 | **微信** | `com.tencent.mm` | `8.0.80` | 作为平板同时登录，保留手机端 UI 与后台保活 |
 | **企业微信** | `com.tencent.wework` | `5.0.13` | 开启平板端多设备同时在线 |
-| **钉钉** | `com.alibaba.android.rimet` / `com.alibaba.dingtalk.global` | `9.0.10` / `9.0.110` | 国内版与国际版（Global）均支持作为平板同时登录 |
+| **钉钉** | `com.alibaba.android.rimet` / `com.alibaba.dingtalk.global` | `9.0.10` / `9.0.110` | 国内版与国际版（DingTalk）均支持作为平板同时登录 |
 | **小红书** | `com.xingin.xhs` | `9.54.1` | 开启平板端多设备登录，保留手机端排版体验 |
 | **拼多多** | `com.xunmeng.pinduoduo` | `8.34.0` | 主进程平板登录，保持手机端商品流排版 |
 | **政企定制端** | `com.airchina.wecompro` / `com.zwfw.YueZhengYi` / `com.cscec.portal` / `cn.powerchina.pact` | — | 国航之翼、粤政易、中建门户、中电建平板协同登录 |
