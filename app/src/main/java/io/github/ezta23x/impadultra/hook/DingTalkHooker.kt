@@ -1,11 +1,11 @@
 package io.github.ezta23x.impadultra.hook
 
 import android.app.Activity
-import com.highcapable.kavaref.extension.hasClass
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
+import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookDexMethodToReturn
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -19,9 +19,11 @@ internal class DingTalkHooker : AppHooker {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.DingTalk"
     }
 
-    override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName == "com.alibaba.android.rimet" ||
-            param.classLoader.hasClass("com.alibaba.android.rimet.LauncherApplication")
+    override fun matchesPackage(packageName: String): Boolean =
+        packageName.contains("com.alibaba.android.rimet")
+
+    override fun matchesClassLoader(classLoader: ClassLoader?): Boolean =
+        classLoader.hasAnyClass("com.alibaba.android.rimet.LauncherApplication")
 
     override fun hook(
         module: XposedModule,

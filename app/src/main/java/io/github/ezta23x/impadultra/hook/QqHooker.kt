@@ -8,6 +8,7 @@ import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.PropCowNative
 import io.github.ezta23x.impadultra.core.ZygiskRuntimeInfo
+import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -45,8 +46,8 @@ internal class QqHooker : AppHooker {
 
         internal fun isTargetPackage(packageName: String?): Boolean =
             packageName != null && (
-                packageName in TARGET_PACKAGES ||
-                    packageName.startsWith("com.tencent.mobileqq.")
+                packageName.contains("com.tencent.mobileqq") ||
+                    packageName.contains("com.tencent.tim")
                 )
 
         internal fun isTabletCharacteristics(value: String?): Boolean =
@@ -128,8 +129,15 @@ internal class QqHooker : AppHooker {
 
     private val hooked = AtomicBoolean(false)
 
-    override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        isTargetPackage(param.packageName)
+    override fun matchesPackage(packageName: String): Boolean =
+        isTargetPackage(packageName)
+
+    override fun matchesClassLoader(classLoader: ClassLoader?): Boolean =
+        classLoader.hasAnyClass(
+            "com.tencent.common.config.PadUtil",
+            "com.tencent.mobileqq.qfix.QFixApplicationImpl",
+            "com.tencent.mobileqq.activity.SplashActivity",
+        )
 
     override fun hook(
         module: XposedModule,

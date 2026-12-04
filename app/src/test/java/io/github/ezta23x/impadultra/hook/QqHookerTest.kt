@@ -47,9 +47,12 @@ class QqHookerTest {
     }
 
     @Test
-    fun isTargetPackage_matchesQqAndTimOnly() {
+    fun isTargetPackage_matchesQqTimAndClonePackages() {
         assertTrue(QqHooker.isTargetPackage("com.tencent.mobileqq"))
         assertTrue(QqHooker.isTargetPackage("com.tencent.tim"))
+        assertTrue(QqHooker.isTargetPackage("com.tencent.mobileqq2"))
+        assertTrue(QqHooker.isTargetPackage("com.tencent.tim2"))
+        assertTrue(QqHooker.isTargetPackage("clone.com.tencent.mobileqq"))
         assertFalse(QqHooker.isTargetPackage("com.tencent.mm"))
         assertFalse(QqHooker.isTargetPackage("com.tencent.wework"))
         assertFalse(QqHooker.isTargetPackage("com.example.tim"))

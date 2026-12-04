@@ -8,6 +8,7 @@ import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
+import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookToReturn
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -95,9 +96,15 @@ internal class WeChatHooker : AppHooker {
         }
     }
 
-    override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName == "com.tencent.mm" ||
-            param.packageName.startsWith("com.tencent.mm.")
+    override fun matchesPackage(packageName: String): Boolean =
+        packageName.contains("com.tencent.mm")
+
+    override fun matchesClassLoader(classLoader: ClassLoader?): Boolean =
+        classLoader.hasAnyClass(
+            "com.tencent.mm.app.Application",
+            "com.tencent.mm.app.MMApplicationLike",
+            "com.tencent.mm.ui.LauncherUI",
+        )
 
     override fun hook(
         module: XposedModule,

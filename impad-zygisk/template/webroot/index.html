@@ -13,10 +13,12 @@
       --muted: #667085;
       --border: #e4e7ec;
       --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.12);
       --ok: #15803d;
       --ok-soft: rgba(21, 128, 61, 0.1);
       --warn: #b45309;
       --warn-soft: rgba(180, 83, 9, 0.1);
+      --pill-bg: rgba(102, 112, 133, 0.12);
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -26,10 +28,12 @@
         --muted: #98a2b3;
         --border: #272c36;
         --accent: #3b82f6;
+        --accent-soft: rgba(59, 130, 246, 0.18);
         --ok: #4ade80;
         --ok-soft: rgba(74, 222, 128, 0.14);
         --warn: #fbbf24;
         --warn-soft: rgba(251, 191, 36, 0.14);
+        --pill-bg: rgba(152, 162, 179, 0.16);
       }
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -77,6 +81,22 @@
     .banner.show { display: block; }
     .banner.ok { background: var(--ok-soft); color: var(--ok); }
     .banner.warn { background: var(--warn-soft); color: var(--warn); }
+    .search-box {
+      margin-bottom: 10px;
+    }
+    .search-input {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: var(--accent);
+    }
     .toolbar {
       display: flex;
       gap: 8px;
@@ -93,6 +113,16 @@
       cursor: pointer;
     }
     .tool-btn:active { opacity: 0.72; }
+    .section-title {
+      margin: 14px 2px 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .section-title:first-child { margin-top: 0; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -110,9 +140,32 @@
     }
     .row:last-child { border-bottom: none; }
     .meta { min-width: 0; flex: 1; }
+    .title-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
     .app-name {
       font-size: 14.5px;
       font-weight: 600;
+      word-break: break-word;
+    }
+    .badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+    .badge-clone {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .badge-muted {
+      background: var(--pill-bg);
+      color: var(--muted);
     }
     .pkg {
       margin-top: 1px;
@@ -120,6 +173,12 @@
       color: var(--muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       word-break: break-all;
+    }
+    .empty-state {
+      padding: 20px 14px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
     }
     .switch {
       position: relative;
@@ -190,23 +249,35 @@
     <span id="status-text" class="status-text">读取中...</span>
   </div>
 
-  <p class="note">勾选需要在本机启用平板登录的应用（默认启用 QQ）。保存后自动停止已变更应用使其生效；请勿在 LSPosed 中重复勾选同一应用。</p>
+  <p class="note">已识别的可兼容应用与分身置顶显示，下方可按需勾选其他已安装应用。保存后自动停止已变更应用使其生效；请勿在 LSPosed 中重复勾选。</p>
 
   <div id="banner" class="banner"></div>
 
-  <div class="toolbar">
-    <button class="tool-btn" type="button" onclick="setAll(true)">全选</button>
-    <button class="tool-btn" type="button" onclick="setAll(false)">取消全选</button>
+  <div class="search-box">
+    <input
+      id="search-input"
+      class="search-input"
+      type="search"
+      placeholder="搜索应用名称或包名..."
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+    />
   </div>
 
-  <div id="app-list" class="card"></div>
+  <div class="toolbar">
+    <button class="tool-btn" type="button" onclick="selectCompatibleAll()">全选可兼容</button>
+    <button class="tool-btn" type="button" onclick="clearSelection()">清空</button>
+  </div>
+
+  <div id="sections-root"></div>
 
   <div class="footer-bar">
     <button id="btn-save" class="save-btn" type="button" onclick="saveConfig()">保存</button>
   </div>
 
   <script>
-    const APPS = [
+    const KNOWN_APPS = [
       { pkg: "com.tencent.mobileqq", name: "QQ" },
       { pkg: "com.tencent.tim", name: "TIM" },
       { pkg: "com.tencent.mm", name: "微信" },
@@ -220,10 +291,50 @@
       { pkg: "cn.powerchina.pact", name: "中电建" },
     ];
 
-    const ALLOWED_SET = new Set(APPS.map((a) => a.pkg));
+    const KNOWN_MAP = new Map(KNOWN_APPS.map((app, index) => [app.pkg, { ...app, order: index }]));
+    const CLONE_FAMILIES = [
+      { needle: "com.tencent.mobileqq", label: "QQ", order: 0 },
+      { needle: "com.tencent.tim", label: "TIM", order: 1 },
+      { needle: "com.tencent.mm", label: "微信", order: 2 },
+      { needle: "com.tencent.wework", label: "企业微信", order: 3 },
+      { needle: "com.alibaba.android.rimet", label: "钉钉", order: 4 },
+      { needle: "com.xingin.xhs", label: "小红书", order: 5 },
+      { needle: "com.xunmeng.pinduoduo", label: "拼多多", order: 6 },
+      { needle: "com.airchina.wecompro", label: "国航之翼", order: 7 },
+      { needle: "com.zwfw.YueZhengYi", label: "粤政易", order: 8 },
+      { needle: "com.cscec.portal", label: "中建门户", order: 9 },
+      { needle: "cn.powerchina.pact", label: "中电建", order: 10 },
+    ];
+
+    const SELF_PKG = "io.github.ezta23x.impadultra";
+    const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+    const HINT_RE = /^[a-z]+$/;
+
     let selectedSet = new Set(["com.tencent.mobileqq"]);
     let savedBaselineSet = new Set(["com.tencent.mobileqq"]);
+    let savedHints = new Map();
+    let installedMap = new Map();
+    let compatItems = [];
+    let otherItems = [];
+    let previewMode = false;
+    let searchQuery = "";
     let callbackSeq = 0;
+
+    function isValidPkg(pkg) {
+      return typeof pkg === "string" && PKG_RE.test(pkg) && pkg !== SELF_PKG;
+    }
+
+    function classifyKnown(pkg) {
+      const official = KNOWN_MAP.get(pkg);
+      if (official) {
+        return { kind: "official", order: official.order, fallbackName: official.name };
+      }
+      const fam = CLONE_FAMILIES.find((item) => pkg.includes(item.needle));
+      if (fam) {
+        return { kind: "clone", order: 100 + fam.order, fallbackName: fam.label + " 分身" };
+      }
+      return null;
+    }
 
     function ksuToast(msg) {
       try {
@@ -244,12 +355,18 @@
       el.className = "banner show" + (kind ? " " + kind : "");
     }
 
+    function isDirty() {
+      if (selectedSet.size !== savedBaselineSet.size) return true;
+      for (const pkg of selectedSet) {
+        if (!savedBaselineSet.has(pkg)) return true;
+      }
+      return false;
+    }
+
     function updateStatus() {
       const el = document.getElementById("status-text");
-      const dirty =
-        selectedSet.size !== savedBaselineSet.size ||
-        APPS.some((a) => selectedSet.has(a.pkg) !== savedBaselineSet.has(a.pkg));
-      el.textContent = "已选 " + selectedSet.size + " / " + APPS.length + (dirty ? " · 未保存" : "");
+      const dirty = isDirty();
+      el.textContent = "已选 " + selectedSet.size + " 个" + (dirty ? " · 未保存" : "");
       el.className = "status-text" + (dirty ? " dirty" : "");
     }
 
@@ -285,56 +402,294 @@
       });
     }
 
-    function renderList() {
-      const root = document.getElementById("app-list");
-      root.innerHTML = "";
-      for (const app of APPS) {
-        const row = document.createElement("label");
-        row.className = "row";
-
-        const meta = document.createElement("div");
-        meta.className = "meta";
-
-        const nameDiv = document.createElement("div");
-        nameDiv.className = "app-name";
-        nameDiv.textContent = app.name;
-
-        const pkgDiv = document.createElement("div");
-        pkgDiv.className = "pkg";
-        pkgDiv.textContent = app.pkg;
-
-        meta.appendChild(nameDiv);
-        meta.appendChild(pkgDiv);
-
-        const sw = document.createElement("div");
-        sw.className = "switch";
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.checked = selectedSet.has(app.pkg);
-        input.addEventListener("change", () => {
-          if (input.checked) {
-            selectedSet.add(app.pkg);
-          } else {
-            selectedSet.delete(app.pkg);
-          }
-          showBanner("", "");
-          updateStatus();
-        });
-
-        const slider = document.createElement("span");
-        slider.className = "slider";
-        sw.appendChild(input);
-        sw.appendChild(slider);
-
-        row.appendChild(meta);
-        row.appendChild(sw);
-        root.appendChild(row);
+    function parseKsuList(raw) {
+      if (Array.isArray(raw)) return raw;
+      if (typeof raw === "string" && raw.trim()) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
       }
+      return [];
+    }
+
+    function queryPackageLabels(pkgs, outLabels) {
+      if (!window.ksu || typeof window.ksu.getPackagesInfo !== "function" || pkgs.length === 0) {
+        return;
+      }
+      const chunkSize = 80;
+      for (let i = 0; i < pkgs.length; i += chunkSize) {
+        const chunk = pkgs.slice(i, i + chunkSize);
+        try {
+          const infos = parseKsuList(window.ksu.getPackagesInfo(JSON.stringify(chunk)));
+          for (const info of infos) {
+            if (!info || typeof info.packageName !== "string") continue;
+            const label = (info.appLabel || info.label || "").trim();
+            if (label) {
+              outLabels.set(info.packageName, label);
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    async function loadInstalledApps() {
+      const discovered = new Map();
+
+      if (window.ksu && typeof window.ksu.listPackages === "function") {
+        try {
+          const userPkgs = parseKsuList(window.ksu.listPackages("user"));
+          const systemPkgs = parseKsuList(window.ksu.listPackages("system"));
+          const targetPkgs = [];
+          const seen = new Set();
+
+          for (const pkg of userPkgs) {
+            if (!isValidPkg(pkg) || seen.has(pkg)) continue;
+            seen.add(pkg);
+            targetPkgs.push(pkg);
+          }
+          for (const pkg of systemPkgs) {
+            if (!isValidPkg(pkg) || seen.has(pkg)) continue;
+            if (classifyKnown(pkg) !== null || selectedSet.has(pkg) || savedBaselineSet.has(pkg)) {
+              seen.add(pkg);
+              targetPkgs.push(pkg);
+            }
+          }
+
+          if (targetPkgs.length > 0) {
+            const labels = new Map();
+            queryPackageLabels(targetPkgs, labels);
+            for (const pkg of targetPkgs) {
+              discovered.set(pkg, labels.get(pkg) || KNOWN_MAP.get(pkg)?.name || pkg);
+            }
+            previewMode = false;
+            return discovered;
+          }
+        } catch (_) {}
+      }
+
+      if (window.ksu && typeof window.ksu.exec === "function") {
+        const res = await ksuExec(
+          'pm list packages -3 2>/dev/null; printf "__SYS__\\n"; pm list packages -s 2>/dev/null'
+        );
+        if (res.errno === 0 && res.stdout) {
+          let inSystem = false;
+          const allPkgs = [];
+          const seen = new Set();
+          for (const rawLine of res.stdout.replace(/\r/g, "").split("\n")) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            if (line === "__SYS__") {
+              inSystem = true;
+              continue;
+            }
+            if (!line.startsWith("package:")) continue;
+            const pkg = line.slice(8).trim();
+            if (!isValidPkg(pkg) || seen.has(pkg)) continue;
+            if (!inSystem || classifyKnown(pkg) !== null || selectedSet.has(pkg) || savedBaselineSet.has(pkg)) {
+              seen.add(pkg);
+              allPkgs.push(pkg);
+            }
+          }
+          if (allPkgs.length > 0) {
+            const labels = new Map();
+            queryPackageLabels(allPkgs, labels);
+            for (const pkg of allPkgs) {
+              discovered.set(pkg, labels.get(pkg) || KNOWN_MAP.get(pkg)?.name || pkg);
+            }
+            previewMode = false;
+            return discovered;
+          }
+        }
+      }
+
+      previewMode = true;
+      for (const app of KNOWN_APPS) {
+        discovered.set(app.pkg, app.name);
+      }
+      return discovered;
+    }
+
+    function compareText(a, b) {
+      try {
+        return a.localeCompare(b, "zh-Hans-CN");
+      } catch (_) {
+        return a < b ? -1 : (a > b ? 1 : 0);
+      }
+    }
+
+    function rebuildSections() {
+      const nextCompat = [];
+      const nextOther = [];
+      const allPkgs = new Set([...installedMap.keys(), ...selectedSet, ...savedBaselineSet]);
+
+      for (const pkg of allPkgs) {
+        if (!isValidPkg(pkg)) continue;
+        const installed = previewMode ? KNOWN_MAP.has(pkg) : installedMap.has(pkg);
+        const cls = classifyKnown(pkg);
+        const displayName =
+          (installed ? installedMap.get(pkg) : null) ||
+          cls?.fallbackName ||
+          pkg;
+
+        const badges = [];
+        if (cls?.kind === "clone") {
+          badges.push({ text: "分身", cls: "badge-clone" });
+        }
+        if (!installed) {
+          badges.push({ text: "未安装", cls: "badge-muted" });
+        }
+
+        const item = {
+          pkg,
+          name: displayName,
+          installed,
+          order: cls ? cls.order : 999,
+          badges,
+        };
+
+        if (cls) {
+          nextCompat.push(item);
+        } else {
+          nextOther.push(item);
+        }
+      }
+
+      nextCompat.sort((a, b) => {
+        if (a.installed !== b.installed) return a.installed ? -1 : 1;
+        if (a.order !== b.order) return a.order - b.order;
+        const byName = compareText(a.name, b.name);
+        return byName !== 0 ? byName : compareText(a.pkg, b.pkg);
+      });
+
+      nextOther.sort((a, b) => {
+        const aPinned = savedBaselineSet.has(a.pkg) ? 0 : 1;
+        const bPinned = savedBaselineSet.has(b.pkg) ? 0 : 1;
+        if (aPinned !== bPinned) return aPinned - bPinned;
+        const byName = compareText(a.name, b.name);
+        return byName !== 0 ? byName : compareText(a.pkg, b.pkg);
+      });
+
+      compatItems = nextCompat;
+      otherItems = nextOther;
+    }
+
+    function createRow(item) {
+      const row = document.createElement("label");
+      row.className = "row";
+
+      const meta = document.createElement("div");
+      meta.className = "meta";
+
+      const titleLine = document.createElement("div");
+      titleLine.className = "title-line";
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "app-name";
+      nameSpan.textContent = item.name;
+      titleLine.appendChild(nameSpan);
+
+      for (const b of item.badges) {
+        const badge = document.createElement("span");
+        badge.className = "badge " + b.cls;
+        badge.textContent = b.text;
+        titleLine.appendChild(badge);
+      }
+
+      const pkgDiv = document.createElement("div");
+      pkgDiv.className = "pkg";
+      pkgDiv.textContent = item.pkg;
+
+      meta.appendChild(titleLine);
+      meta.appendChild(pkgDiv);
+
+      const sw = document.createElement("div");
+      sw.className = "switch";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = selectedSet.has(item.pkg);
+      input.addEventListener("change", () => {
+        if (input.checked) {
+          selectedSet.add(item.pkg);
+        } else {
+          selectedSet.delete(item.pkg);
+        }
+        showBanner("", "");
+        updateStatus();
+      });
+
+      const slider = document.createElement("span");
+      slider.className = "slider";
+      sw.appendChild(input);
+      sw.appendChild(slider);
+
+      row.appendChild(meta);
+      row.appendChild(sw);
+      return row;
+    }
+
+    function filterItems(items) {
+      if (!searchQuery) return items;
+      return items.filter(
+        (item) =>
+          item.name.toLowerCase().includes(searchQuery) ||
+          item.pkg.toLowerCase().includes(searchQuery)
+      );
+    }
+
+    function renderSection(root, title, items) {
+      if (items.length === 0) return false;
+      const heading = document.createElement("div");
+      heading.className = "section-title";
+      const label = document.createElement("span");
+      label.textContent = title;
+      const count = document.createElement("span");
+      count.textContent = items.length + " 项";
+      heading.appendChild(label);
+      heading.appendChild(count);
+      root.appendChild(heading);
+
+      const card = document.createElement("div");
+      card.className = "card";
+      for (const item of items) {
+        card.appendChild(createRow(item));
+      }
+      root.appendChild(card);
+      return true;
+    }
+
+    function renderList() {
+      const root = document.getElementById("sections-root");
+      root.innerHTML = "";
+      const filteredCompat = filterItems(compatItems);
+      const filteredOther = filterItems(otherItems);
+
+      const hasCompat = renderSection(root, "可兼容应用", filteredCompat);
+      const hasOther = renderSection(root, "其他已安装应用", filteredOther);
+
+      if (!hasCompat && !hasOther) {
+        const card = document.createElement("div");
+        card.className = "card";
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = searchQuery ? "没有匹配的应用" : "暂无可显示的应用";
+        card.appendChild(empty);
+        root.appendChild(card);
+      }
+
       updateStatus();
     }
 
-    function setAll(enabled) {
-      selectedSet = enabled ? new Set(APPS.map((a) => a.pkg)) : new Set();
+    function selectCompatibleAll() {
+      for (const item of compatItems) {
+        if (item.installed || selectedSet.has(item.pkg)) {
+          selectedSet.add(item.pkg);
+        }
+      }
+      showBanner("", "");
+      renderList();
+    }
+
+    function clearSelection() {
+      selectedSet.clear();
       showBanner("", "");
       renderList();
     }
@@ -354,55 +709,118 @@
       ].join("\n");
 
       const res = await ksuExec(cmd);
+      const hints = new Map();
+      let execOk = true;
+
       if (res.errno !== 0) {
+        execOk = false;
         selectedSet = new Set(["com.tencent.mobileqq"]);
         savedBaselineSet = new Set(selectedSet);
-        renderList();
-        showBanner("未检测到 KernelSU WebUI 接口，当前仅预览默认项。", "warn");
-        return;
-      }
-
-      const lines = res.stdout.replace(/\r/g, "").split("\n");
-      const firstNonEmptyIdx = lines.findIndex((l) => l.trim().length > 0);
-      const marker = firstNonEmptyIdx >= 0 ? lines[firstNonEmptyIdx].trim() : "__DEFAULT__";
-
-      if (marker.startsWith("__FOUND__:")) {
-        const parsed = new Set();
-        for (let i = firstNonEmptyIdx + 1; i < lines.length; i++) {
-          const line = lines[i].trim();
-          if (!line || line.startsWith("#")) continue;
-          if (ALLOWED_SET.has(line)) parsed.add(line);
-        }
-        selectedSet = parsed;
-        savedBaselineSet = new Set(parsed);
       } else {
-        selectedSet = new Set(["com.tencent.mobileqq"]);
-        savedBaselineSet = new Set(selectedSet);
+        const lines = res.stdout.replace(/\r/g, "").split("\n");
+        const firstNonEmptyIdx = lines.findIndex((l) => l.trim().length > 0);
+        const marker = firstNonEmptyIdx >= 0 ? lines[firstNonEmptyIdx].trim() : "__DEFAULT__";
+
+        if (marker.startsWith("__FOUND__:")) {
+          const parsed = new Set();
+          for (let i = firstNonEmptyIdx + 1; i < lines.length; i++) {
+            const line = lines[i].trim();
+            if (!line || line.startsWith("#")) continue;
+            const eqIdx = line.indexOf("=");
+            const pkg = (eqIdx >= 0 ? line.slice(0, eqIdx) : line).trim();
+            const hint = (eqIdx >= 0 ? line.slice(eqIdx + 1) : "").trim().toLowerCase();
+            if (!isValidPkg(pkg)) continue;
+            parsed.add(pkg);
+            if (hint && HINT_RE.test(hint)) {
+              hints.set(pkg, hint);
+            }
+          }
+          selectedSet = parsed;
+          savedBaselineSet = new Set(parsed);
+        } else {
+          selectedSet = new Set(["com.tencent.mobileqq"]);
+          savedBaselineSet = new Set(selectedSet);
+        }
       }
+
+      savedHints = hints;
+      installedMap = await loadInstalledApps();
+      rebuildSections();
       renderList();
+
+      if (!execOk || previewMode) {
+        showBanner("未检测到 KernelSU WebUI 完整接口，当前以默认列表预览。", "warn");
+      }
     }
 
     async function saveConfig() {
       const btn = document.getElementById("btn-save");
       btn.disabled = true;
       try {
-        const enabledPkgs = APPS.map((a) => a.pkg).filter((p) => selectedSet.has(p) && ALLOWED_SET.has(p));
-        const newlyDisabledPkgs = APPS.map((a) => a.pkg).filter(
-          (p) => savedBaselineSet.has(p) && !selectedSet.has(p) && ALLOWED_SET.has(p)
+        const enabledPkgs = [...selectedSet].filter(isValidPkg);
+        const newlyDisabledPkgs = [...savedBaselineSet].filter(
+          (p) => !selectedSet.has(p) && isValidPkg(p)
         );
-        const changedPkgs = APPS.map((a) => a.pkg).filter(
-          (p) => selectedSet.has(p) !== savedBaselineSet.has(p)
-        );
+        const changedSet = new Set();
+        for (const p of enabledPkgs) {
+          if (!savedBaselineSet.has(p)) changedSet.add(p);
+        }
+        for (const p of newlyDisabledPkgs) {
+          changedSet.add(p);
+        }
+        const changedPkgs = [...changedSet];
+        const cacheCleanPkgs = [...new Set([...enabledPkgs, ...newlyDisabledPkgs])];
+
+        const staticEntries = [];
+        const probePkgs = [];
+        for (const pkg of enabledPkgs) {
+          if (classifyKnown(pkg) !== null) {
+            staticEntries.push(pkg);
+          } else if (savedHints.has(pkg)) {
+            staticEntries.push(pkg + "=" + savedHints.get(pkg));
+          } else {
+            probePkgs.push(pkg);
+          }
+        }
 
         const printfArgs = ["'# I'\\''m Pad Ultra Zygisk scope'"];
-        for (const p of enabledPkgs) {
-          printfArgs.push("'" + p + "'");
+        for (const entry of staticEntries) {
+          printfArgs.push("'" + entry + "'");
         }
 
         const lines = [
           'PERSIST="/data/adb/impad_ultra_scope.conf"',
           'TMP_PERSIST="/data/adb/.impad_ultra_scope.conf.tmp"',
           "printf '%s\\n' " + printfArgs.join(" ") + ' > "$TMP_PERSIST" || exit 1',
+        ];
+
+        if (probePkgs.length > 0) {
+          lines.push(
+            'detect_entry() {',
+            '  pkg="$1"',
+            '  dump=$(dumpsys package "$pkg" 2>/dev/null)',
+            '  case "$dump" in',
+            '    *com.tencent.mobileqq.activity.SplashActivity*|*com.tencent.mobileqq.qfix.QFixApplicationImpl*|*com.tencent.mobileqq.app.CoreService*)',
+            '      printf "%s=qq" "$pkg" ;;',
+            '    *com.tencent.mm.ui.LauncherUI*|*com.tencent.mm.app.Application*)',
+            '      printf "%s=wechat" "$pkg" ;;',
+            '    *com.xunmeng.pinduoduo.ui.activity.MainFrameActivity*|*com.xunmeng.pinduoduo.ui.activity.HomeActivity*)',
+            '      printf "%s=pdd" "$pkg" ;;',
+            '    *com.xingin.xhs.index.v2.IndexActivityV2*)',
+            '      printf "%s=nodexkit" "$pkg" ;;',
+            '    *)',
+            '      printf "%s" "$pkg" ;;',
+            '  esac',
+            '}',
+            'for pkg in ' + probePkgs.join(" ") + '; do',
+            '  entry=$(detect_entry "$pkg")',
+            '  printf "%s\\n" "$entry" >> "$TMP_PERSIST" || exit 1',
+            '  printf "__ENTRY__:%s\\n" "$entry"',
+            'done'
+          );
+        }
+
+        lines.push(
           'chown 0:0 "$TMP_PERSIST" 2>/dev/null || true',
           'chmod 0644 "$TMP_PERSIST"',
           'chcon u:object_r:system_file:s0 "$TMP_PERSIST" 2>/dev/null || true',
@@ -418,34 +836,59 @@
           '    mv -f "$TMP" "$dir/scope.conf" || exit 1',
           '    WRITTEN=$((WRITTEN + 1))',
           '  fi',
-          'done',
-          'for pkg in ' + APPS.map((a) => a.pkg).join(" ") + '; do',
-          '  for cdir in /data/user/*/"$pkg"/code_cache; do',
-          '    [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_*',
-          '  done',
-          'done',
-        ];
+          'done'
+        );
+
+        if (cacheCleanPkgs.length > 0) {
+          lines.push(
+            "for pkg in " + cacheCleanPkgs.join(" ") + "; do",
+            '  for cdir in /data/user/*/"$pkg"/code_cache; do',
+            '    [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_*',
+            "  done",
+            "done"
+          );
+        }
 
         if (newlyDisabledPkgs.length > 0) {
-          lines.push("for pkg in " + newlyDisabledPkgs.join(" ") + "; do");
-          lines.push('  for cdir in /data/user/*/"$pkg"/code_cache; do');
-          lines.push('    [ -d "$cdir" ] && rm -f "$cdir"/.oat_profile_meta');
-          lines.push("  done");
-          lines.push("done");
+          lines.push(
+            "for pkg in " + newlyDisabledPkgs.join(" ") + "; do",
+            '  for cdir in /data/user/*/"$pkg"/code_cache; do',
+            '    [ -d "$cdir" ] && rm -f "$cdir"/.oat_profile_meta',
+            "  done",
+            "done"
+          );
         }
 
         if (changedPkgs.length > 0) {
-          lines.push("for pkg in " + changedPkgs.join(" ") + "; do");
-          lines.push('  am force-stop --user all "$pkg" >/dev/null 2>&1 || am force-stop "$pkg" >/dev/null 2>&1 || true');
-          lines.push("done");
+          lines.push(
+            "for pkg in " + changedPkgs.join(" ") + "; do",
+            '  am force-stop --user all "$pkg" >/dev/null 2>&1 || am force-stop "$pkg" >/dev/null 2>&1 || true',
+            "done"
+          );
         }
 
         lines.push('printf "OK:%d\\n" "$WRITTEN"');
 
         const res = await ksuExec(lines.join("\n"));
         if (res.errno === 0 && res.stdout.includes("OK:")) {
+          for (const rawLine of res.stdout.replace(/\r/g, "").split("\n")) {
+            if (!rawLine.startsWith("__ENTRY__:")) continue;
+            const entry = rawLine.slice(10).trim();
+            const eqIdx = entry.indexOf("=");
+            if (eqIdx > 0) {
+              const p = entry.slice(0, eqIdx).trim();
+              const h = entry.slice(eqIdx + 1).trim();
+              if (isValidPkg(p) && HINT_RE.test(h)) {
+                savedHints.set(p, h);
+              }
+            }
+          }
+          for (const p of newlyDisabledPkgs) {
+            savedHints.delete(p);
+          }
           savedBaselineSet = new Set(enabledPkgs);
-          updateStatus();
+          rebuildSections();
+          renderList();
           const msg = changedPkgs.length > 0
             ? "已保存并重置 " + changedPkgs.length + " 个变更应用"
             : "已保存";
@@ -461,7 +904,11 @@
       }
     }
 
-    renderList();
+    document.getElementById("search-input").addEventListener("input", (event) => {
+      searchQuery = event.target.value.trim().toLowerCase();
+      renderList();
+    });
+
     loadConfig();
   </script>
 </body>

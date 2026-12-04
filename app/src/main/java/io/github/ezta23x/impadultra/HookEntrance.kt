@@ -32,6 +32,10 @@ class HookEntrance : XposedModule() {
         CustomWeWorkHooker(),
     )
 
+    internal fun findHooker(param: XposedModuleInterface.PackageReadyParam): AppHooker? =
+        hookers.firstOrNull { it.matchesPackage(param.packageName) }
+            ?: hookers.firstOrNull { it.matchesClassLoader(param.classLoader) }
+
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         super.onModuleLoaded(param)
         moduleProcessName = param.processName
@@ -44,7 +48,7 @@ class HookEntrance : XposedModule() {
         if (runCatching { Process.isIsolated() }.getOrDefault(false)) {
             return
         }
-        val hooker = hookers.firstOrNull { it.matches(param) } ?: return
+        val hooker = findHooker(param) ?: return
         if (!activatedHookers.add(hooker.name)) {
             return
         }

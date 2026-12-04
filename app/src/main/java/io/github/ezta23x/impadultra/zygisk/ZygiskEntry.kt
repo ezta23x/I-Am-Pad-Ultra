@@ -27,20 +27,6 @@ object ZygiskEntry {
     private val moduleStarted = AtomicBoolean(false)
     private val activatedPackages: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private val supportedRoots: Set<String> = setOf(
-        "com.tencent.mm",
-        "com.tencent.mobileqq",
-        "com.tencent.tim",
-        "com.tencent.wework",
-        "com.alibaba.android.rimet",
-        "com.airchina.wecompro",
-        "com.zwfw.YueZhengYi",
-        "cn.powerchina.pact",
-        "com.cscec.portal",
-        "com.xingin.xhs",
-        "com.xunmeng.pinduoduo",
-    )
-
     @JvmStatic
     @Keep
     fun init(
@@ -54,8 +40,8 @@ object ZygiskEntry {
                 Log.i(TAG, "init process=$processName dexKitRegistered=$dexKitRegistered")
 
                 val targetRoot = processName.substringBefore(':')
-                if (targetRoot !in supportedRoots) {
-                    Log.i(TAG, "unsupported target $targetRoot, skip")
+                if (targetRoot.isBlank()) {
+                    Log.w(TAG, "blank process name, skip")
                     return
                 }
 

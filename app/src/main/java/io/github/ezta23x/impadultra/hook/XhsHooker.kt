@@ -6,6 +6,7 @@ import com.highcapable.kavaref.extension.toClassOrNull
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
+import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookAllToReturn
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -20,9 +21,14 @@ internal class XhsHooker : AppHooker {
         private const val DEVICE_INFO_CONTAINER = "com.xingin.adaptation.device.DeviceInfoContainer"
     }
 
-    override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName == "com.xingin.xhs" ||
-            param.packageName.startsWith("com.xingin.xhs.")
+    override fun matchesPackage(packageName: String): Boolean =
+        packageName.contains("com.xingin.xhs")
+
+    override fun matchesClassLoader(classLoader: ClassLoader?): Boolean =
+        classLoader.hasAnyClass(
+            DEVICE_INFO_CONTAINER,
+            "com.xingin.xhs.index.v2.IndexActivityV2",
+        )
 
     override fun hook(
         module: XposedModule,

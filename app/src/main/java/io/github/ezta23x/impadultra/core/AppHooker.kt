@@ -9,11 +9,23 @@ import io.github.libxposed.api.XposedModuleInterface
 internal interface AppHooker {
     val name: String
 
-    fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean
+    fun matchesPackage(packageName: String): Boolean = false
+
+    fun matchesClassLoader(classLoader: ClassLoader?): Boolean = false
+
+    fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
+        matchesPackage(param.packageName) || matchesClassLoader(param.classLoader)
 
     fun hook(
         module: XposedModule,
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     )
+}
+
+internal fun ClassLoader?.hasAnyClass(vararg classNames: String): Boolean {
+    val loader = this ?: return false
+    return classNames.any { name ->
+        runCatching { Class.forName(name, false, loader) }.isSuccess
+    }
 }

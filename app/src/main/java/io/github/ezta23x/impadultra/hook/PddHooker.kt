@@ -6,6 +6,7 @@ import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
+import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookDexMethodToReturn
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -19,8 +20,15 @@ internal class PddHooker : AppHooker {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.PDD"
     }
 
-    override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName == "com.xunmeng.pinduoduo"
+    override fun matchesPackage(packageName: String): Boolean =
+        packageName.contains("com.xunmeng.pinduoduo")
+
+    override fun matchesClassLoader(classLoader: ClassLoader?): Boolean =
+        classLoader.hasAnyClass(
+            "com.xunmeng.pinduoduo.ui.activity.MainFrameActivity",
+            "com.xunmeng.pinduoduo.ui.activity.HomeActivity",
+            "com.xunmeng.pinduoduo.basekit.BaseApplication",
+        )
 
     override fun hook(
         module: XposedModule,

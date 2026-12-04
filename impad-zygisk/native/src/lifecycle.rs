@@ -1,7 +1,7 @@
 // lifecycle — Zygisk module lifecycle callbacks
 //
 // Implements the three specialization hooks called by the Zygisk framework:
-// `preAppSpecialize` (allow-list + scope.conf + QQ multi-brand COW / DEX & native preload),
+// `preAppSpecialize` (user-app pre-filter + scope.conf + QQ multi-brand COW / DEX & native preload),
 // `postAppSpecialize` (InMemoryDexClassLoader + RegisterNatives + ZygiskEntry), and
 // `preServerSpecialize` (dlclose — module does not inject into system_server).
 
@@ -140,57 +140,83 @@ fn dex_name_order(name: &str) -> Option<u32> {
     middle.parse::<u32>().ok().filter(|&n| n >= 2)
 }
 
-// ── Target allow-list (pre-filter before payload load / JVM init) ─────────────
+// ── Target pre-filter & scope resolution (before payload load / JVM init) ──
 
-const SUPPORTED_ROOTS: &[&str] = &[
-    "com.tencent.mm",
-    "com.tencent.mobileqq",
-    "com.tencent.tim",
-    "com.tencent.wework",
-    "com.alibaba.android.rimet",
-    "com.airchina.wecompro",
-    "com.zwfw.YueZhengYi",
-    "cn.powerchina.pact",
-    "com.cscec.portal",
-    "com.xingin.xhs",
-    "com.xunmeng.pinduoduo",
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostKind {
+    QqCow,
+    WeChat,
+    Pdd,
+    NoDexKit,
+    Generic,
+}
 
-fn is_supported_process(nice_name: &str, uid: i32) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScopeEntry<'a> {
+    pkg: &'a str,
+    adapter: Option<&'a str>,
+}
+
+fn is_user_app_process(nice_name: &str, uid: i32) -> bool {
+    if uid < 0 {
+        return false;
+    }
     let app_id = uid.rem_euclid(100_000);
-    if (90_000..=99_999).contains(&app_id) {
+    if !(10_000..=19_999).contains(&app_id) {
         return false;
     }
     let root = nice_name.split(':').next().unwrap_or("");
-    SUPPORTED_ROOTS.contains(&root)
+    !root.is_empty() && root.contains('.')
 }
 
-fn uses_pad_prop_cow(root: &str) -> bool {
-    matches!(root, "com.tencent.mobileqq" | "com.tencent.tim")
+fn infer_host_kind(root: &str, adapter: Option<&str>) -> HostKind {
+    if let Some(hint) = adapter {
+        if hint.eq_ignore_ascii_case("qq") {
+            return HostKind::QqCow;
+        }
+        if hint.eq_ignore_ascii_case("wechat") {
+            return HostKind::WeChat;
+        }
+        if hint.eq_ignore_ascii_case("pdd") {
+            return HostKind::Pdd;
+        }
+        if hint.eq_ignore_ascii_case("nodexkit") {
+            return HostKind::NoDexKit;
+        }
+        if hint.eq_ignore_ascii_case("auto") {
+            return HostKind::Generic;
+        }
+    }
+    if root.contains("com.tencent.mobileqq") || root.contains("com.tencent.tim") {
+        HostKind::QqCow
+    } else if root.contains("com.tencent.mm") {
+        HostKind::WeChat
+    } else if root.contains("com.xunmeng.pinduoduo") {
+        HostKind::Pdd
+    } else if root.contains("com.tencent.wework") || root.contains("com.xingin.xhs") {
+        HostKind::NoDexKit
+    } else {
+        HostKind::Generic
+    }
 }
 
-fn should_skip_subprocess(root: &str, nice_name: &str) -> bool {
+fn uses_pad_prop_cow(kind: HostKind) -> bool {
+    kind == HostKind::QqCow
+}
+
+fn should_skip_subprocess(kind: HostKind, root: &str, nice_name: &str) -> bool {
     if nice_name == root {
         return false;
     }
-    match root {
-        "com.tencent.mm" => nice_name != "com.tencent.mm:push",
-        "com.xunmeng.pinduoduo" => true,
+    match kind {
+        HostKind::WeChat => nice_name.strip_prefix(root) != Some(":push"),
+        HostKind::Pdd => true,
         _ => false,
     }
 }
 
-fn host_uses_dexkit(root: &str) -> bool {
-    matches!(
-        root,
-        "com.tencent.mm"
-            | "com.alibaba.android.rimet"
-            | "com.xunmeng.pinduoduo"
-            | "com.airchina.wecompro"
-            | "com.zwfw.YueZhengYi"
-            | "cn.powerchina.pact"
-            | "com.cscec.portal"
-    )
+fn host_uses_dexkit(kind: HostKind) -> bool {
+    matches!(kind, HostKind::WeChat | HostKind::Pdd | HostKind::Generic)
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -201,17 +227,39 @@ const DEXKIT_REL_PATH: &str = "payload/libdexkit32.so";
 const DEFAULT_ENABLED_ROOTS: &[&str] = &["com.tencent.mobileqq"];
 const SCOPE_CONF_REL_PATH: &CStr = c"scope.conf";
 
-fn parse_scope_conf(text: &str) -> Vec<&str> {
+fn parse_scope_conf(text: &str) -> Vec<ScopeEntry<'_>> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|line| match line.split_once('=') {
+            Some((pkg, adapter)) => {
+                let pkg = pkg.trim();
+                if pkg.is_empty() {
+                    return None;
+                }
+                let adapter = adapter.trim();
+                Some(ScopeEntry {
+                    pkg,
+                    adapter: (!adapter.is_empty()).then_some(adapter),
+                })
+            }
+            None => Some(ScopeEntry {
+                pkg: line,
+                adapter: None,
+            }),
+        })
         .collect()
 }
 
-fn is_root_enabled_from_conf(root: &str, conf_text: Option<&str>) -> bool {
+fn resolve_enabled_host(root: &str, conf_text: Option<&str>) -> Option<HostKind> {
     match conf_text {
-        Some(text) => parse_scope_conf(text).contains(&root),
-        None => DEFAULT_ENABLED_ROOTS.contains(&root),
+        Some(text) => parse_scope_conf(text)
+            .into_iter()
+            .find(|entry| entry.pkg == root)
+            .map(|entry| infer_host_kind(root, entry.adapter)),
+        None => DEFAULT_ENABLED_ROOTS
+            .contains(&root)
+            .then(|| infer_host_kind(root, None)),
     }
 }
 
@@ -232,7 +280,7 @@ fn read_scope_conf(mod_fd: RawFd) -> Option<String> {
     }
     let mut bytes = Vec::with_capacity(1024);
     let mut buf = [0u8; 1024];
-    while bytes.len() < 16 * 1024 {
+    while bytes.len() < 64 * 1024 {
         let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
         if n == 0 {
             break;
@@ -313,16 +361,12 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         }
     };
     let uid = *(*args).uid;
-    if !is_supported_process(&nice_name, uid) {
+    if !is_user_app_process(&nice_name, uid) {
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
 
     let root = nice_name.split(':').next().unwrap_or("");
-    if should_skip_subprocess(root, &nice_name) {
-        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
-        return;
-    }
 
     // Owned directory fd received via Zygisk IPC; close on all exit paths so
     // /data/adb/modules/impad_ultra_zygisk never leaks into /proc/self/fd.
@@ -333,12 +377,17 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
     let scope_conf = read_scope_conf(raw_mod_fd);
-    if !is_root_enabled_from_conf(root, scope_conf.as_deref()) {
+    let Some(host_kind) = resolve_enabled_host(root, scope_conf.as_deref()) else {
+        (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
+        return;
+    };
+
+    if should_skip_subprocess(host_kind, root, &nice_name) {
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     }
 
-    if uses_pad_prop_cow(root) {
+    if uses_pad_prop_cow(host_kind) {
         #[cfg(target_os = "android")]
         {
             use crate::prop_cow::CowOverrideResult;
@@ -429,7 +478,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         }
     }
 
-    if host_uses_dexkit(root) {
+    if host_uses_dexkit(host_kind) {
         module.dexkit_handle =
             crate::payload::dlopen_module_library(raw_mod_fd, DEXKIT_REL_PATH, 32 * 1024 * 1024);
     }
@@ -578,28 +627,79 @@ mod tests {
     use super::*;
 
     #[test]
+    fn user_app_filter_allows_regular_and_dual_users_rejects_system_and_isolated() {
+        assert!(is_user_app_process("com.tencent.mobileqq", 10_123));
+        assert!(is_user_app_process("com.clone.qq:MSF", 999_10_123));
+        assert!(!is_user_app_process("android", 1_000));
+        assert!(!is_user_app_process("com.android.phone", 1_001));
+        assert!(!is_user_app_process("com.tencent.mm:isolated", 90_005));
+        assert!(!is_user_app_process("invalid_name", 10_123));
+        assert!(!is_user_app_process("com.example.app", -1));
+    }
+
+    #[test]
     fn default_scope_enables_only_qq() {
-        assert!(is_root_enabled_from_conf("com.tencent.mobileqq", None));
-        assert!(!is_root_enabled_from_conf("com.tencent.mm", None));
-        assert!(!is_root_enabled_from_conf("com.xingin.xhs", None));
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mobileqq", None),
+            Some(HostKind::QqCow)
+        );
+        assert_eq!(resolve_enabled_host("com.tencent.mm", None), None);
+        assert_eq!(resolve_enabled_host("com.xingin.xhs", None), None);
     }
 
     #[test]
     fn explicit_empty_or_comment_scope_disables_all() {
         let empty = "";
         let comments = "# I'm Pad Ultra scope\n   # disabled all\n\n";
-        assert!(!is_root_enabled_from_conf("com.tencent.mobileqq", Some(empty)));
-        assert!(!is_root_enabled_from_conf("com.tencent.mobileqq", Some(comments)));
-        assert!(!is_root_enabled_from_conf("com.tencent.mm", Some(comments)));
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mobileqq", Some(empty)),
+            None
+        );
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mobileqq", Some(comments)),
+            None
+        );
+        assert_eq!(resolve_enabled_host("com.tencent.mm", Some(comments)), None);
     }
 
     #[test]
-    fn custom_scope_parses_comments_whitespace_and_multiple_apps() {
-        let conf = "  # enabled targets\n com.tencent.mobileqq \n\ncom.xingin.xhs\n# com.tencent.mm\n";
-        assert!(is_root_enabled_from_conf("com.tencent.mobileqq", Some(conf)));
-        assert!(is_root_enabled_from_conf("com.xingin.xhs", Some(conf)));
-        assert!(!is_root_enabled_from_conf("com.tencent.mm", Some(conf)));
-        assert!(!is_root_enabled_from_conf("com.tencent.tim", Some(conf)));
+    fn custom_scope_parses_adapters_and_arbitrary_clones() {
+        let conf = concat!(
+            "  # enabled targets\n",
+            " com.tencent.mobileqq \n\n",
+            "com.xingin.xhs\n",
+            "com.tencent.mm2\n",
+            "com.custom.qq=qq\n",
+            "com.custom.wx=wechat\n",
+            "com.custom.other\n",
+            "# com.tencent.mm\n",
+        );
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mobileqq", Some(conf)),
+            Some(HostKind::QqCow)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.xingin.xhs", Some(conf)),
+            Some(HostKind::NoDexKit)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mm2", Some(conf)),
+            Some(HostKind::WeChat)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.custom.qq", Some(conf)),
+            Some(HostKind::QqCow)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.custom.wx", Some(conf)),
+            Some(HostKind::WeChat)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.custom.other", Some(conf)),
+            Some(HostKind::Generic)
+        );
+        assert_eq!(resolve_enabled_host("com.tencent.mm", Some(conf)), None);
+        assert_eq!(resolve_enabled_host("com.tencent.tim", Some(conf)), None);
     }
 
     #[test]
@@ -643,30 +743,60 @@ mod tests {
     }
 
     #[test]
-    fn pad_prop_cow_targets_qq_and_tim_only() {
-        assert!(uses_pad_prop_cow("com.tencent.mobileqq"));
-        assert!(uses_pad_prop_cow("com.tencent.tim"));
-        assert!(!uses_pad_prop_cow("com.tencent.mm"));
-        assert!(!uses_pad_prop_cow("com.tencent.wework"));
+    fn pad_prop_cow_targets_qq_tim_and_qq_clones() {
+        assert!(uses_pad_prop_cow(infer_host_kind("com.tencent.mobileqq", None)));
+        assert!(uses_pad_prop_cow(infer_host_kind("com.tencent.tim", None)));
+        assert!(uses_pad_prop_cow(infer_host_kind("com.tencent.mobileqq2", None)));
+        assert!(uses_pad_prop_cow(infer_host_kind("com.arbitrary.app", Some("qq"))));
+        assert!(!uses_pad_prop_cow(infer_host_kind("com.tencent.mm", None)));
+        assert!(!uses_pad_prop_cow(infer_host_kind("com.tencent.wework", None)));
     }
 
     #[test]
     fn subprocess_filter_keeps_wechat_push_and_skips_other_subprocesses() {
-        assert!(!should_skip_subprocess("com.tencent.mm", "com.tencent.mm"));
-        assert!(!should_skip_subprocess("com.tencent.mm", "com.tencent.mm:push"));
-        assert!(should_skip_subprocess("com.tencent.mm", "com.tencent.mm:appbrand0"));
-        assert!(should_skip_subprocess("com.tencent.mm", "com.tencent.mm:tools"));
         assert!(!should_skip_subprocess(
+            HostKind::WeChat,
+            "com.tencent.mm",
+            "com.tencent.mm"
+        ));
+        assert!(!should_skip_subprocess(
+            HostKind::WeChat,
+            "com.tencent.mm",
+            "com.tencent.mm:push"
+        ));
+        assert!(!should_skip_subprocess(
+            HostKind::WeChat,
+            "com.clone.wx",
+            "com.clone.wx:push"
+        ));
+        assert!(should_skip_subprocess(
+            HostKind::WeChat,
+            "com.tencent.mm",
+            "com.tencent.mm:appbrand0"
+        ));
+        assert!(should_skip_subprocess(
+            HostKind::WeChat,
+            "com.clone.wx",
+            "com.clone.wx:tools"
+        ));
+        assert!(!should_skip_subprocess(
+            HostKind::Pdd,
             "com.xunmeng.pinduoduo",
             "com.xunmeng.pinduoduo"
         ));
         assert!(should_skip_subprocess(
+            HostKind::Pdd,
             "com.xunmeng.pinduoduo",
             "com.xunmeng.pinduoduo:titan"
         ));
         assert!(!should_skip_subprocess(
+            HostKind::QqCow,
             "com.tencent.mobileqq",
             "com.tencent.mobileqq:MSF"
         ));
+        assert!(host_uses_dexkit(HostKind::WeChat));
+        assert!(host_uses_dexkit(HostKind::Generic));
+        assert!(!host_uses_dexkit(HostKind::NoDexKit));
+        assert!(!host_uses_dexkit(HostKind::QqCow));
     }
 }
