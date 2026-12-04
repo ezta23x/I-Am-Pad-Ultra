@@ -31,6 +31,7 @@ pub const ACC_PROTECTED: u32 = 0x0004;
 pub const ACC_STATIC: u32 = 0x0008;
 pub const ACC_NATIVE: u32 = 0x0100;
 pub const ACC_ABSTRACT: u32 = 0x0400;
+pub const ACC_CONSTRUCTOR: u32 = 0x0001_0000;
 pub const ACC_NTERP_FAST_PATH: u32 = 0x00200000; // kAccNterpEntryPointFastPathFlag (API 31+)
 pub const ACC_COMPILE_DONT_BOTHER: u32 = 0x02000000;
 pub const ACC_FAST_INTERPRETER: u32 = 0x40000000; // kAccFastInterpreterToInterpreterInvoke
@@ -915,8 +916,14 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
             return false;
         }
         let orig_flags = ((target_art + af_off) as *const u32).read_volatile();
-        if (orig_flags & (ACC_NATIVE | ACC_ABSTRACT)) != 0 {
+        if (orig_flags & (ACC_NATIVE | ACC_ABSTRACT)) != 0
+            || ((orig_flags & ACC_STATIC) != 0 && (orig_flags & ACC_CONSTRUCTOR) != 0)
+        {
             return false;
+        }
+        let ep_ptr = (target_art + ep_off) as *mut usize;
+        if ep_ptr.read_volatile() == interp_bridge {
+            return true;
         }
         let mut tw = WritableArtMethod::new();
         if !tw.acquire(target_art, method_size) {
@@ -930,7 +937,7 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
             & !fast_interp
             & !ACC_NTERP_FAST_PATH;
         af_ptr.write_volatile(updated);
-        ((target_art + ep_off) as *mut usize).write_volatile(interp_bridge);
+        ep_ptr.write_volatile(interp_bridge);
     }
     true
 }
