@@ -13,7 +13,6 @@ pub mod elf;
 pub mod layout;
 pub mod trampoline;
 
-use crate::art::elf::find_symbol_in_file;
 use crate::art::trampoline::TrampolinePool;
 use crate::{loge, logi, logw};
 use jni::sys::{JNI_FALSE, JNIEnv as RawJNIEnv, jclass, jfieldID, jmethodID, jobject};
@@ -32,7 +31,8 @@ pub const ACC_STATIC: u32 = 0x0008;
 pub const ACC_NATIVE: u32 = 0x0100;
 pub const ACC_ABSTRACT: u32 = 0x0400;
 pub const ACC_CONSTRUCTOR: u32 = 0x0001_0000;
-pub const ACC_NTERP_FAST_PATH: u32 = 0x00200000; // kAccNterpEntryPointFastPathFlag (API 31+)
+pub const ACC_NTERP_ENTRY_FAST_PATH: u32 = 0x0010_0000; // kAccNterpEntryPointFastPathFlag (API 31+)
+pub const ACC_NTERP_INVOKE_FAST_PATH: u32 = 0x0020_0000; // kAccNterpInvokeFastPathFlag (API 31+)
 pub const ACC_COMPILE_DONT_BOTHER: u32 = 0x02000000;
 pub const ACC_FAST_INTERPRETER: u32 = 0x40000000; // kAccFastInterpreterToInterpreterInvoke
 pub const ACC_INTRINSIC: u32 = 0x80000000;
@@ -50,6 +50,8 @@ static G_ACCESS_FLAGS_OFFSET: AtomicUsize = AtomicUsize::new(0);
 static G_ACC_PRECOMPILED: AtomicUsize = AtomicUsize::new(0);
 // kAccFastInterpreterToInterpreterInvoke: API<29 → 0, else 0x40000000
 static G_ACC_FAST_INTERPRETER: AtomicUsize = AtomicUsize::new(0);
+// kAccNterpEntryPointFastPathFlag | kAccNterpInvokeFastPathFlag: API<31 → 0, else 0x00300000
+static G_ACC_NTERP_FAST_PATH: AtomicUsize = AtomicUsize::new(0);
 
 // JNI field IDs stored as usize (jfieldID is a raw pointer)
 static G_ART_METHOD_FIELD: AtomicUsize = AtomicUsize::new(0); // Executable.artMethod J
@@ -424,6 +426,14 @@ fn has_dex_file_trust_backend() -> bool {
         || G_SET_DEX_FILE_TRUSTED_METHOD.load(Ordering::Relaxed) != 0
 }
 
+fn nterp_fast_path_mask_for_api(api: u32) -> u32 {
+    if api >= 31 {
+        ACC_NTERP_ENTRY_FAST_PATH | ACC_NTERP_INVOKE_FAST_PATH
+    } else {
+        0
+    }
+}
+
 // ── Public API ──────────────────────────────────────────────────────────────────
 
 /// Initialize the ART hook engine: probe layout, resolve symbols, allocate trampoline pool.
@@ -483,6 +493,21 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
     let resolve = |sym: &str, prefix: bool| -> usize {
         elf::resolve_art_symbol(art.base, &art.path, sym, prefix)
     };
+    let mut debugdata: Option<Option<Vec<u8>>> = None;
+    let mut resolve_debugdata = |sym: &str, prefix: bool| -> usize {
+        let Some(buf) = debugdata
+            .get_or_insert_with(|| elf::load_debugdata(&art.path))
+            .as_deref()
+        else {
+            return 0;
+        };
+        let Some(mini) = elf::ElfFile::from_slice(buf) else {
+            return 0;
+        };
+        mini.find_symbol_with_prefix(sym, prefix)
+            .map(|off| art.base + off)
+            .unwrap_or(0)
+    };
     let suspend_ctor = {
         let v = resolve("_ZN3art16ScopedSuspendAllC2EPKcb", false);
         if v != 0 {
@@ -509,13 +534,11 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
         true,
     );
     if set_trusted == 0 {
-        // Try .gnu_debugdata
-        if let Some(off) = find_symbol_in_file(
-            &art.path,
+        set_trusted = resolve_debugdata(
             "_ZN3artL18DexFile_setTrustedEP7_JNIEnvP7_jclassP8_jobject",
             true,
-        ) {
-            set_trusted = art.base + off;
+        );
+        if set_trusted != 0 {
             logi!("Zygisk: DexFile_setTrusted resolved from .gnu_debugdata");
         }
     }
@@ -546,6 +569,7 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
         0x00200000
     };
     let acc_fast_interpreter: u32 = if api < 29 { 0 } else { ACC_FAST_INTERPRETER };
+    let acc_nterp_fast_path = nterp_fast_path_mask_for_api(api);
 
     // 8. trampoline pool
     let pool = match TrampolinePool::new() {
@@ -562,6 +586,7 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
     G_ACCESS_FLAGS_OFFSET.store(access_flags_offset, Ordering::Release);
     G_ACC_PRECOMPILED.store(acc_precompiled as usize, Ordering::Release);
     G_ACC_FAST_INTERPRETER.store(acc_fast_interpreter as usize, Ordering::Release);
+    G_ACC_NTERP_FAST_PATH.store(acc_nterp_fast_path as usize, Ordering::Release);
     G_SUSPEND_CTOR.store(suspend_ctor, Ordering::Release);
     G_SUSPEND_DTOR.store(suspend_dtor, Ordering::Release);
     if set_not_intrinsic != 0 {
@@ -596,10 +621,11 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
     }
 
     let mut quick_to_interp = resolve("art_quick_to_interpreter_bridge", false);
-    if quick_to_interp == 0
-        && let Some(off) = find_symbol_in_file(&art.path, "art_quick_to_interpreter_bridge", false)
-    {
-        quick_to_interp = art.base + off;
+    if quick_to_interp == 0 {
+        quick_to_interp = resolve_debugdata("art_quick_to_interpreter_bridge", false);
+        if quick_to_interp != 0 {
+            logi!("Zygisk: art_quick_to_interpreter_bridge resolved from .gnu_debugdata");
+        }
     }
     if quick_to_interp != 0 {
         G_QUICK_TO_INTERP_BRIDGE.store(quick_to_interp, Ordering::Release);
@@ -671,6 +697,7 @@ pub fn hook_method(
     let ep_off = G_ENTRY_POINT_OFFSET.load(Ordering::Relaxed);
     let precomp = G_ACC_PRECOMPILED.load(Ordering::Relaxed) as u32;
     let fast_interp = G_ACC_FAST_INTERPRETER.load(Ordering::Relaxed) as u32;
+    let nterp_fast_path = G_ACC_NTERP_FAST_PATH.load(Ordering::Relaxed) as u32;
 
     unsafe {
         // Prevent double-hooking
@@ -717,8 +744,8 @@ pub fn hook_method(
         // Snapshot target into backup
         std::ptr::copy_nonoverlapping(target_art as *const u8, backup_art as *mut u8, method_size);
 
-        // Clear target's fast_interpreter bit
-        target_af.write_volatile(target_af.read_volatile() & !fast_interp);
+        // Clear target's fast_interpreter and Nterp fast-path bits
+        target_af.write_volatile(target_af.read_volatile() & !fast_interp & !nterp_fast_path);
 
         // Non-static backup methods become private
         let baf = (backup_art + af_off) as *mut u32;
@@ -837,6 +864,7 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
     let ep_off = G_ENTRY_POINT_OFFSET.load(Ordering::Relaxed);
     let precomp = G_ACC_PRECOMPILED.load(Ordering::Relaxed) as u32;
     let fast_interp = G_ACC_FAST_INTERPRETER.load(Ordering::Relaxed) as u32;
+    let nterp_fast_path = G_ACC_NTERP_FAST_PATH.load(Ordering::Relaxed) as u32;
 
     let suspend = unsafe { ScopedArtSuspend::new("ArtHooker Deoptimizing") };
     if !suspend.active() {
@@ -873,7 +901,7 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
         let updated = (af_ptr.read_volatile() | ACC_COMPILE_DONT_BOTHER)
             & !precomp
             & !fast_interp
-            & !ACC_NTERP_FAST_PATH;
+            & !nterp_fast_path;
         af_ptr.write_volatile(updated);
         ep_ptr.write_volatile(interp_bridge);
     }
@@ -883,6 +911,7 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
 /// Temporarily enable Runtime debug state around DexFile_setTrusted and restore the previous state.
 static G_DEBUG_STATE_OFFSET: AtomicUsize = AtomicUsize::new(usize::MAX);
 static G_DEBUG_STATE_WIDTH: AtomicUsize = AtomicUsize::new(0);
+static G_TRUST_DEBUG_LOCK: Mutex<()> = Mutex::new(());
 
 fn probe_debug_state_layout(s_zero: &[u8], s_ones: &[u8]) -> Option<(usize, usize)> {
     let len = s_zero.len().min(s_ones.len());
@@ -1052,7 +1081,8 @@ pub fn trust_dex_file(env: *mut RawJNIEnv, dex_file: jobject) -> bool {
             loge!("Zygisk: DexFile.mCookie is null");
             return false;
         }
-        // Call DexFile_setTrusted with debug state toggle
+        // Call DexFile_setTrusted with debug state toggle serialized across threads
+        let _debug_guard = G_TRUST_DEBUG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev_debug_state = enter_trust_debug_state();
         let sym_fn = G_SET_DEX_FILE_TRUSTED.load(Ordering::Relaxed);
         if sym_fn != 0 {
@@ -1064,6 +1094,7 @@ pub fn trust_dex_file(env: *mut RawJNIEnv, dex_file: jobject) -> bool {
             ((*fns).v1_6.CallStaticVoidMethod)(env, dex_cls, mid, cookie);
         }
         exit_trust_debug_state(prev_debug_state);
+        drop(_debug_guard);
         let ok = ((*fns).v1_6.ExceptionCheck)(env) == JNI_FALSE;
         if !ok {
             loge!("Zygisk: DexFile.setTrusted exception");
@@ -1200,7 +1231,16 @@ pub fn allocate_instance(env: *mut RawJNIEnv, cls: jclass) -> jobject {
 
 #[cfg(test)]
 mod tests {
-    use super::probe_debug_state_layout;
+    use super::{nterp_fast_path_mask_for_api, probe_debug_state_layout};
+
+    #[test]
+    fn nterp_fast_path_mask_gates_by_api_level() {
+        assert_eq!(nterp_fast_path_mask_for_api(27), 0);
+        assert_eq!(nterp_fast_path_mask_for_api(29), 0);
+        assert_eq!(nterp_fast_path_mask_for_api(30), 0);
+        assert_eq!(nterp_fast_path_mask_for_api(31), 0x0030_0000);
+        assert_eq!(nterp_fast_path_mask_for_api(36), 0x0030_0000);
+    }
 
     #[test]
     fn probes_one_byte_debug_state_without_adjacent_corruption() {

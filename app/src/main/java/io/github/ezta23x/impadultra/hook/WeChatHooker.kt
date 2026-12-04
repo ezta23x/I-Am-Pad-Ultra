@@ -342,24 +342,29 @@ internal class WeChatHooker : AppHooker {
     ) {
         val foldableUiClass = isFoldableOrTablet.declaringClass.name
 
+        val hasAnchors = workerProfileClass != null && loginUtilClass != null
         module.hookToReturn(checkLoginAsPad, true, protective = true)
-        module.hook(isFoldableOrTablet)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .intercept { chain ->
-                if (
-                    shouldSpoofFoldableForStack(
-                        frames = Throwable().stackTrace,
-                        workerProfileClass = workerProfileClass,
-                        loginUtilClass = loginUtilClass,
-                        hookedUiClass = foldableUiClass,
-                        manualAuthClass = manualAuthClass,
-                    )
-                ) {
-                    true
-                } else {
-                    chain.proceed()
+        if (hasAnchors) {
+            module.hook(isFoldableOrTablet)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    if (
+                        shouldSpoofFoldableForStack(
+                            frames = Throwable().stackTrace,
+                            workerProfileClass = workerProfileClass,
+                            loginUtilClass = loginUtilClass,
+                            hookedUiClass = foldableUiClass,
+                            manualAuthClass = manualAuthClass,
+                        )
+                    ) {
+                        true
+                    } else {
+                        chain.proceed()
+                    }
                 }
-            }
+        } else {
+            module.hookToReturn(isFoldableOrTablet, true, protective = true)
+        }
 
         var deoptimized = 0
         for (caller in callers) {
@@ -370,7 +375,7 @@ internal class WeChatHooker : AppHooker {
         module.log(
             Log.INFO,
             TAG,
-            "WeChat hooked m_w1/m_w2 ($sourceLabel, mode=allowlist, w3=${workerProfileClass != null}, w4=${loginUtilClass != null}, w5=${manualAuthClass != null}, deoptimized=$deoptimized/${callers.size})",
+            "WeChat hooked m_w1/m_w2 ($sourceLabel, mode=${if (hasAnchors) "allowlist" else "fallback"}, w3=${workerProfileClass != null}, w4=${loginUtilClass != null}, w5=${manualAuthClass != null}, deoptimized=$deoptimized/${callers.size})",
         )
     }
 

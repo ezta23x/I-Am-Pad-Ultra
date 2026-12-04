@@ -3,15 +3,13 @@
 // Locates `libart.so` in the process address space via `dl_iterate_phdr`, then
 // scans its section headers for symbols.  When the on-disk `.dynsym`/`.symtab`
 // do not contain the target name, the `.gnu_debugdata` section (an XZ-compressed
-// mini ELF) is decompressed at runtime using `lzma_stream_buffer_decode` loaded
-// from `liblzma.so` via `dlopen`/`dlsym`.
+// mini ELF) is decompressed in-process using pure-Rust `lzma-rust2` (avoiding
+// app linker namespace restrictions on `liblzma.so`).
 
 use crate::loge;
 use libc::c_int;
-use std::{
-    ffi::{CStr, c_char, c_void},
-    sync::OnceLock,
-};
+use std::ffi::{CStr, c_void};
+use std::io::{Cursor, Read};
 
 // ── ELF types (32/64 bit via cfg) ────────────────────────────────────────────
 
@@ -54,6 +52,7 @@ mod elf_types {
         pub sh_addralign: Xword,
         pub sh_entsize: Xword,
     }
+    #[derive(Clone, Copy)]
     #[repr(C)]
     pub struct Sym {
         pub st_name: Word,
@@ -104,6 +103,7 @@ mod elf_types {
         pub sh_addralign: Xword,
         pub sh_entsize: Xword,
     }
+    #[derive(Clone, Copy)]
     #[repr(C)]
     pub struct Sym {
         pub st_name: Word,
@@ -183,53 +183,72 @@ impl ElfFile {
         })
     }
 
+    fn as_bytes(&self) -> &[u8] {
+        // SAFETY: `base` covers `size` readable bytes for the lifetime of `self`.
+        unsafe { std::slice::from_raw_parts(self.base, self.size) }
+    }
+
     fn ehdr(&self) -> &Ehdr {
         unsafe { &*(self.base as *const Ehdr) }
     }
 
     fn shdr(&self, idx: u16) -> Option<&Shdr> {
         let e = self.ehdr();
-        let off = e.e_shoff as usize + idx as usize * e.e_shentsize as usize;
-        if off + std::mem::size_of::<Shdr>() > self.size {
+        let entry_size = e.e_shentsize as usize;
+        if entry_size < std::mem::size_of::<Shdr>() {
+            return None;
+        }
+        let off = (e.e_shoff as usize).checked_add((idx as usize).checked_mul(entry_size)?)?;
+        let end = off.checked_add(std::mem::size_of::<Shdr>())?;
+        if end > self.size {
             return None;
         }
         Some(unsafe { &*(self.base.add(off) as *const Shdr) })
     }
 
+    fn section_bytes(&self, sh: &Shdr) -> Option<&[u8]> {
+        let off = usize::try_from(sh.sh_offset).ok()?;
+        let sz = usize::try_from(sh.sh_size).ok()?;
+        let end = off.checked_add(sz)?;
+        self.as_bytes().get(off..end)
+    }
+
+    fn read_cstr_from_section<'a>(&'a self, strtab: &Shdr, offset: usize) -> Option<&'a str> {
+        let bytes = self.section_bytes(strtab)?.get(offset..)?;
+        let nul = bytes.iter().position(|&b| b == 0)?;
+        std::str::from_utf8(&bytes[..nul]).ok()
+    }
+
     pub fn find_section(&self, name: &str) -> Option<(*const u8, usize)> {
         let e = self.ehdr();
         let strtab = self.shdr(e.e_shstrndx)?;
-        let str_base = unsafe { self.base.add(strtab.sh_offset as usize) };
         for i in 0..e.e_shnum {
             let sh = self.shdr(i)?;
-            let sh_name = unsafe {
-                CStr::from_ptr(str_base.add(sh.sh_name as usize) as *const c_char)
-                    .to_str()
-                    .unwrap_or("")
-            };
+            let sh_name = self
+                .read_cstr_from_section(strtab, sh.sh_name as usize)
+                .unwrap_or("");
             if sh_name == name {
-                let ptr = unsafe { self.base.add(sh.sh_offset as usize) };
-                return Some((ptr, sh.sh_size as usize));
+                let sec = self.section_bytes(sh)?;
+                return Some((sec.as_ptr(), sec.len()));
             }
         }
         None
     }
 
     fn scan_symtab(&self, sym_sh: &Shdr, str_sh: &Shdr, target: &str, prefix: bool) -> Option<usize> {
-        let sym_base = unsafe { self.base.add(sym_sh.sh_offset as usize) };
-        let str_base = unsafe { self.base.add(str_sh.sh_offset as usize) };
-        let count = sym_sh.sh_size as usize / std::mem::size_of::<Sym>();
+        let sym_bytes = self.section_bytes(sym_sh)?;
+        let sym_size = std::mem::size_of::<Sym>();
+        let count = sym_bytes.len() / sym_size;
         let mut fallback: Option<usize> = None;
         for i in 0..count {
-            let sym = unsafe { &*(sym_base.add(i * std::mem::size_of::<Sym>()) as *const Sym) };
+            let sym_ptr = unsafe { sym_bytes.as_ptr().add(i * sym_size) as *const Sym };
+            let sym = unsafe { sym_ptr.read_unaligned() };
             if sym.st_value == 0 {
                 continue;
             }
-            let name = unsafe {
-                CStr::from_ptr(str_base.add(sym.st_name as usize) as *const c_char)
-                    .to_str()
-                    .unwrap_or("")
-            };
+            let name = self
+                .read_cstr_from_section(str_sh, sym.st_name as usize)
+                .unwrap_or("");
             if name == target {
                 return Some(sym.st_value as usize);
             }
@@ -316,71 +335,32 @@ pub fn find_art_library() -> Option<ArtLibrary> {
     result
 }
 
-// ── XZ decompression via runtime dlopen ──────────────────────────────────────
+// ── XZ decompression (pure Rust) ─────────────────────────────────────────────
 
-type LzmaDecodeFn = unsafe extern "C" fn(
-    memlimit: *const u64,
-    flags: u32,
-    allocator: *const c_void,
-    inp: *const u8,
-    in_pos: *mut usize,
-    in_size: usize,
-    out: *mut u8,
-    out_pos: *mut usize,
-    out_size: usize,
-) -> u32;
-
-fn load_lzma() -> Option<LzmaDecodeFn> {
-    static FN: OnceLock<Option<LzmaDecodeFn>> = OnceLock::new();
-    *FN.get_or_init(|| unsafe {
-        let h = libc::dlopen(c"liblzma.so".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
-        if h.is_null() {
-            return None;
-        }
-        // Intentionally leak handle so fn ptr stays valid for process lifetime
-        let sym = libc::dlsym(h, c"lzma_stream_buffer_decode".as_ptr());
-        if sym.is_null() {
-            return None;
-        }
-        Some(std::mem::transmute::<*mut c_void, LzmaDecodeFn>(sym))
-    })
-}
+const MAX_DECOMPRESSED_DEBUGDATA_SIZE: usize = 64 * 1024 * 1024;
+const XZ_MEM_LIMIT_KB: u32 = 64 * 1024;
 
 pub fn decompress_xz(input: &[u8]) -> Option<Vec<u8>> {
-    let decode = load_lzma()?;
-    let mut buf_size = (input.len() * 4).max(65536);
-    let max_size = 64 * 1024 * 1024usize;
-    loop {
-        let mut out = vec![0u8; buf_size];
-        let memlimit = u64::MAX;
-        let mut in_pos = 0usize;
-        let mut out_pos = 0usize;
-        const LZMA_OK: u32 = 0;
-        const LZMA_BUF_ERROR: u32 = 10;
-        let ret = unsafe {
-            decode(
-                &memlimit,
-                0,
-                std::ptr::null(),
-                input.as_ptr(),
-                &mut in_pos,
-                input.len(),
-                out.as_mut_ptr(),
-                &mut out_pos,
-                buf_size,
-            )
-        };
-        if ret == LZMA_OK {
-            out.truncate(out_pos);
-            return Some(out);
-        }
-        if ret == LZMA_BUF_ERROR && buf_size < max_size {
-            buf_size *= 2;
-            continue;
-        }
-        loge!("Zygisk: XZ decompress error {ret}");
+    let reader = lzma_rust2::XzReader::new_mem_limit(Cursor::new(input), true, XZ_MEM_LIMIT_KB);
+    let mut bounded = reader.take((MAX_DECOMPRESSED_DEBUGDATA_SIZE + 1) as u64);
+    let mut out = Vec::with_capacity((input.len().saturating_mul(4)).clamp(65536, 4 * 1024 * 1024));
+    if let Err(err) = bounded.read_to_end(&mut out) {
+        loge!("Zygisk: XZ decompress error: {err}");
         return None;
     }
+    if out.len() > MAX_DECOMPRESSED_DEBUGDATA_SIZE {
+        loge!("Zygisk: XZ decompressed .gnu_debugdata exceeded max size");
+        return None;
+    }
+    Some(out)
+}
+
+/// Open an ELF file and decompress its `.gnu_debugdata` mini-ELF once.
+pub fn load_debugdata(path: &str) -> Option<Vec<u8>> {
+    let elf = ElfFile::open(path)?;
+    let (cptr, csz) = elf.find_section(".gnu_debugdata")?;
+    let compressed = unsafe { std::slice::from_raw_parts(cptr, csz) };
+    decompress_xz(compressed)
 }
 
 /// Find a symbol in an ELF file, falling back to .gnu_debugdata if needed.
@@ -495,7 +475,7 @@ fn symbol_name_matches(name: &str, target: &str, prefix: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::symbol_name_matches;
+    use super::{decompress_xz, symbol_name_matches};
 
     #[test]
     fn matches_exact_and_compiler_dot_suffix_without_loose_prefix() {
@@ -505,5 +485,25 @@ mod tests {
         assert!(symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.__uniq.99", sym, false));
         assert!(!symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEbExtra", sym, false));
         assert!(symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEbExtra", sym, true));
+    }
+
+    #[test]
+    fn decompresses_valid_xz_stream() {
+        let xz: [u8; 88] = [
+            253, 55, 122, 88, 90, 0, 0, 4, 230, 214, 180, 70, 2, 0, 33, 1, 22, 0, 0, 0, 116, 47,
+            229, 163, 1, 0, 30, 97, 114, 116, 95, 113, 117, 105, 99, 107, 95, 116, 111, 95, 105,
+            110, 116, 101, 114, 112, 114, 101, 116, 101, 114, 95, 98, 114, 105, 100, 103, 101, 0,
+            0, 40, 119, 168, 98, 153, 231, 90, 60, 0, 1, 55, 31, 234, 24, 137, 61, 31, 182, 243,
+            125, 1, 0, 0, 0, 0, 4, 89, 90,
+        ];
+        assert_eq!(
+            decompress_xz(&xz).as_deref(),
+            Some(b"art_quick_to_interpreter_bridge".as_slice())
+        );
+    }
+
+    #[test]
+    fn rejects_corrupt_xz_stream() {
+        assert!(decompress_xz(b"not an xz stream").is_none());
     }
 }

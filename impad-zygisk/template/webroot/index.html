@@ -1271,11 +1271,16 @@
             '  echo "(not found)"',
             'fi',
             'echo "--- recent module logs (tail 80) ---"',
-            'LOGS=$(logcat -d -t 5000 -v time 2>/dev/null | grep -E "ImpPad|ImpZygiskEntry|ArtHookBridge|ModuleActivator|ImPadCow|impadultra|impad_zygisk" | tail -n 80 || true)',
+            'LOGS=$(logcat -d -v time -s ImpPad:V ImpZygiskEntry:V ArtHookBridge:V ArtHookBridgeRuntime:V EmbeddedHook:V ModuleActivator:V DexMethodCache:V ImPadCow:V io.github.ezta23x.impadultra.WeChat:V io.github.ezta23x.impadultra.QQ:V io.github.ezta23x.impadultra.PDD:V io.github.ezta23x.impadultra.XHS:V io.github.ezta23x.impadultra.WeWork:V io.github.ezta23x.impadultra.CustomWeWork:V io.github.ezta23x.impadultra.DingTalk:V 2>/dev/null | grep -v "^--------- beginning of " | tail -n 80 || true)',
             'if [ -n "$LOGS" ]; then',
             '  printf "%s\\n" "$LOGS"',
             'else',
             '  echo "(no matching logcat lines)"',
+            'fi',
+            'EXTRA_LOGS=$(logcat -d -v time -e "io\\.github\\.ezta23x\\.impadultra|impad_zygisk|impad_ultra_zygisk" 2>/dev/null | grep -v "^--------- beginning of " | tail -n 30 || true)',
+            'if [ -n "$EXTRA_LOGS" ]; then',
+            '  echo "--- related crash/loader logs (tail 30) ---"',
+            '  printf "%s\\n" "$EXTRA_LOGS"',
             'fi',
           ].join("\n");
 

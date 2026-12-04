@@ -111,6 +111,60 @@ class WeChatHookerTest {
     }
 
     @Test
+    fun spoofStackArrayOverload_matchesAllowlistAndIgnoresWrapperFrames() {
+        val workerProfile = "com.tencent.mm.app.s7"
+        val loginUtil = "com.tencent.mm.plugin.account.ui.n6"
+        val manualAuth = "pd1.g"
+        val frame = { cls: String -> StackTraceElement(cls, "run", "$cls.java", 1) }
+
+        val workerFrames = arrayOf(
+            frame("io.github.ezta23x.impadultra.zygisk.ArtHookBridgeRuntime"),
+            frame("com.tencent.mm.ui.ok"),
+            frame(workerProfile),
+            frame("com.tencent.mm.app.MMApplicationLike"),
+        )
+        assertTrue(
+            WeChatHooker.shouldSpoofFoldableForStack(
+                frames = workerFrames,
+                workerProfileClass = workerProfile,
+                loginUtilClass = loginUtil,
+                hookedUiClass = "com.tencent.mm.ui.ok",
+                manualAuthClass = manualAuth,
+            ),
+        )
+
+        val manualAuthFrames = arrayOf(
+            frame("com.tencent.mm.ui.ok"),
+            frame(manualAuth),
+            frame("com.tencent.mm.modelbase.s1"),
+        )
+        assertTrue(
+            WeChatHooker.shouldSpoofFoldableForStack(
+                frames = manualAuthFrames,
+                workerProfileClass = workerProfile,
+                loginUtilClass = loginUtil,
+                hookedUiClass = "com.tencent.mm.ui.ok",
+                manualAuthClass = manualAuth,
+            ),
+        )
+
+        val uiFrames = arrayOf(
+            frame("com.tencent.mm.ui.ok"),
+            frame("com.tencent.mm.ui.LauncherUI"),
+            frame("android.app.ActivityThread"),
+        )
+        assertFalse(
+            WeChatHooker.shouldSpoofFoldableForStack(
+                frames = uiFrames,
+                workerProfileClass = workerProfile,
+                loginUtilClass = loginUtil,
+                hookedUiClass = "com.tencent.mm.ui.ok",
+                manualAuthClass = manualAuth,
+            ),
+        )
+    }
+
+    @Test
     fun hookInstallGate_retriesOnPostAttachAfterEarlyFailureAndLocksAfterSuccess() {
         val gate = WeChatHooker.HookInstallGate()
         val scanFlags = mutableListOf<Boolean>()
