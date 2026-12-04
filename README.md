@@ -1,4 +1,4 @@
-简体中文 | [English](README_EN.md)
+简体中文 | [English](https://github.com/ezta23x/I-Am-Pad-Ultra/blob/master/README_EN.md)
 
 # I'm Pad Ultra
 
@@ -98,7 +98,7 @@
   -PreleaseKeyPassword=<key-password>
 ```
 
-Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](impad-zygisk/README.md)。
+Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](https://github.com/ezta23x/I-Am-Pad-Ultra/blob/master/impad-zygisk/README.md)。
 
 ---
 
@@ -106,4 +106,4 @@ Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](impad
 
 参考与致谢：[Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad)、[SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad)、[NKU100/ImPad](https://github.com/NKU100/ImPad)、[roro2239/TabletHook](https://github.com/roro2239/TabletHook)。
 
-本项目基于 [GPL-3.0](LICENSE) 协议开源。
+本项目基于 [GPL-3.0](https://github.com/ezta23x/I-Am-Pad-Ultra/blob/master/LICENSE) 协议开源。
