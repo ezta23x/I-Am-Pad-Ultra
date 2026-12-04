@@ -111,11 +111,37 @@ internal class DexMethodCache private constructor(
             return runCatching {
                 val tinkerDir = File(dataDir, "tinker")
                 if (!tinkerDir.isDirectory) return@runCatching "0"
-                val entries = tinkerDir.listFiles()
-                    ?.sortedBy { it.name }
-                    ?.joinToString("|") { "${it.name}:${it.lastModified()}:${it.length()}" }
+                val patchInfoFile = File(tinkerDir, "patch.info")
+                val patchInfoSig = if (patchInfoFile.isFile && patchInfoFile.length() <= 64 * 1024L) {
+                    runCatching {
+                        val parsed = Properties()
+                        patchInfoFile.inputStream().buffered().use { parsed.load(it) }
+                        val tracked = listOf("old", "new", "is_remove_new_version")
+                            .mapNotNull { key ->
+                                parsed.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }?.let { "$key=$it" }
+                            }
+                        if (tracked.isNotEmpty()) {
+                            tracked.joinToString("|")
+                        } else {
+                            parsed.stringPropertyNames()
+                                .sorted()
+                                .joinToString("|") { key -> "$key=${parsed.getProperty(key).orEmpty().trim()}" }
+                        }
+                    }.getOrDefault("")
+                } else {
+                    ""
+                }
+                val patchDirs = tinkerDir.listFiles()
+                    ?.asSequence()
+                    ?.filter { it.isDirectory && it.name.startsWith("patch-") }
+                    ?.map { it.name }
+                    ?.sorted()
+                    ?.joinToString("|")
                     .orEmpty()
-                "${tinkerDir.lastModified()}_${entries.hashCode().toUInt().toString(16)}"
+                if (patchInfoSig.isEmpty() && patchDirs.isEmpty()) {
+                    return@runCatching "0"
+                }
+                "$patchInfoSig\n$patchDirs".hashCode().toUInt().toString(16)
             }.getOrDefault("0")
         }
 

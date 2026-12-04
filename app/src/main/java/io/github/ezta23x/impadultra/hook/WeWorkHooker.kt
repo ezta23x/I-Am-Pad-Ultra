@@ -21,13 +21,16 @@ internal class WeWorkHooker : AppHooker {
                 .toClassOrNull(classLoader)
                 ?: return
 
-            module.hookAllToReturn(
-                methods = serviceImpl
+            val methods = runCatching {
+                serviceImpl
                     .resolve()
                     .method {
                         name { it.startsWith("isAndroidPad") }
                         returnType(Boolean::class)
-                    }.map { it.self },
+                    }.map { it.self }
+            }.getOrDefault(emptyList())
+            module.hookAllToReturn(
+                methods = methods,
                 value = true,
                 protective = true,
             )
