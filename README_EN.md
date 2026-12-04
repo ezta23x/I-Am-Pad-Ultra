@@ -5,9 +5,9 @@
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 ![Android API](https://img.shields.io/badge/API-27%2B-brightgreen.svg)
 ![Mode](https://img.shields.io/badge/Mode-Zygisk%20%7C%20LSPosed-orange.svg)
-[![Release](https://img.shields.io/github/v/release/ezta23x/I-Am-Pad-Ultra?label=Release)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
+[![Release](https://img.shields.io/github/v/release/yocolus/I-Am-Pad-Ultra?label=Release)](https://github.com/yocolus/I-Am-Pad-Ultra/releases/latest)
 
-Zygisk & LSPosed module to enable Pad / tablet multi-device login on Android phones for QQ, WeChat, TIM, WeCom, DingTalk, DingTalk Global, Xiaohongshu, and Pinduoduo while keeping native phone layouts and hardware identifiers intact.
+Zygisk & LSPosed module to enable Pad / tablet multi-device login on Android phones for QQ, WeChat, TIM, WeCom, DingTalk, Xiaohongshu, and Pinduoduo while keeping native phone layouts and hardware identifiers intact.
 
 ---
 
@@ -17,16 +17,16 @@ Many mobile apps restrict an account to a single phone while allowing a simultan
 
 ## Why Ultra
 
-- **Zero Device-Model Spoofing**: All 12 supported apps, including Xiaohongshu, keep real `Build.MODEL` and hardware identifiers untouched alongside native phone UI layouts.
+- **Zero Device-Model Spoofing**: All 11 supported apps, including Xiaohongshu, keep real `Build.MODEL` and hardware identifiers untouched alongside native phone UI layouts.
 - **Frameworkless Dual-Mode**: A single codebase powers both standalone Zygisk and LSPosed builds; Zygisk loads purely from memory without writing `.dex`/`.so` files to host directories and unloads immediately via `dlclose` for QQ / TIM on mainstream devices.
-- **Broad Coverage & App Clones**: Supports 12 mainstream and enterprise apps plus multi-instance clones; Zygisk first-install auto-enables installed compatible apps and clones, with search and clone management in KernelSU WebUI.
+- **Broad Coverage & App Clones**: Supports 11 mainstream and enterprise apps plus multi-instance clones; Zygisk first-install auto-enables installed compatible apps and clones, with search and clone management in KernelSU WebUI.
 - **Targeted & Power-Efficient**: WeChat restricts foldable spoofing by call stack, keeps `:push` stable, and skips unrelated subprocesses; obfuscated lookups are cached via `DexKit` in `code_cache`.
 
 ---
 
 ## Modes & Downloads
 
-Download matching builds from [GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases) or the [LSPosed Modules Repo](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases):
+Download matching builds from [GitHub Releases](https://github.com/yocolus/I-Am-Pad-Ultra/releases) or the [LSPosed Modules Repo](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases):
 
 | Mode | Artifact | Environment | Notes |
 | :--- | :--- | :--- | :--- |
@@ -45,8 +45,7 @@ Download matching builds from [GitHub Releases](https://github.com/ezta23x/I-Am-
 | **TIM** | `com.tencent.tim` | `4.1.0` | Universal cross-brand tablet co-login |
 | **WeChat** | `com.tencent.mm` | `8.0.80` | Companion tablet login while keeping phone UI and background keep-alive |
 | **WeCom** | `com.tencent.wework` | `5.0.13` | Enable tablet multi-device co-login |
-| **DingTalk** | `com.alibaba.android.rimet` | `9.0.10` | Enable multi-device login |
-| **DingTalk Global** | `com.alibaba.dingtalk.global` | `9.0.110` | Enable global edition multi-device login |
+| **DingTalk** | `com.alibaba.android.rimet` | `9.0.10` | Enable multi-device login (works on email login page; home button pending further adaptation) |
 | **Xiaohongshu** | `com.xingin.xhs` | `9.54.1` | Model-spoof-free tablet multi-device login |
 | **Pinduoduo** | `com.xunmeng.pinduoduo` | `8.34.0` | Main-process tablet login while keeping phone product feed layout |
 | **Enterprise Clients** | `com.airchina.wecompro` / `com.zwfw.YueZhengYi` / `com.cscec.portal` / `cn.powerchina.pact` | — | Air China WeCom, YueZhengYi, CSCEC Portal, PowerChina Pact |
@@ -72,7 +71,7 @@ Download matching builds from [GitHub Releases](https://github.com/ezta23x/I-Am-
 - **Framework Injection Traces**: In LSPosed mode, mainstream QQ / TIM devices also run with zero method hooks, though framework-level injection traces cannot be hidden by the module itself; switch to Zygisk if risk control triggers.
 - **Multi-Brand Compatibility**: Primary testing is performed on Xiaomi devices while OPPO / OnePlus / realme devices rely on OEM feature-interface hooks and cannot achieve zero residency. Please report issues on other brands or custom ROMs with logs.
 - **Environment Hiding**: Pair with standard hiding setups such as Shamiko, Zygisk Assistant, or HMA if target apps detect Root, mounts, or manager packages.
-- **Reporting Issues**: Please submit device model, ROM, active mode, app version, and logs via [GitHub Issues](https://github.com/ezta23x/I-Am-Pad-Ultra/issues).
+- **Reporting Issues**: Please submit device model, ROM, active mode, app version, and logs via [GitHub Issues](https://github.com/yocolus/I-Am-Pad-Ultra/issues).
 
 ---
 

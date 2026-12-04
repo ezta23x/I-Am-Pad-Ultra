@@ -99,8 +99,44 @@
     }
     .toolbar {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       margin-bottom: 12px;
+    }
+    .diag-panel {
+      display: none;
+      margin-bottom: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+    .diag-panel.show { display: block; }
+    .diag-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .diag-panel-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .diag-text {
+      width: 100%;
+      height: 150px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 11px;
+      line-height: 1.4;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      resize: vertical;
     }
     .tool-btn {
       border: 1px solid var(--border);
@@ -253,6 +289,17 @@
 
   <div id="banner" class="banner"></div>
 
+  <div id="diag-panel" class="diag-panel">
+    <div class="diag-panel-head">
+      <span>当前环境不支持自动写入剪贴板，请手动全选复制：</span>
+      <div class="diag-panel-actions">
+        <button class="tool-btn" type="button" onclick="selectDiagnosticsText()">全选</button>
+        <button class="tool-btn" type="button" onclick="closeDiagnosticsPanel()">关闭</button>
+      </div>
+    </div>
+    <textarea id="diag-text" class="diag-text" readonly></textarea>
+  </div>
+
   <div class="search-box">
     <input
       id="search-input"
@@ -268,6 +315,7 @@
   <div class="toolbar">
     <button class="tool-btn" type="button" onclick="selectCompatibleAll()">全选可兼容</button>
     <button class="tool-btn" type="button" onclick="clearSelection()">清空</button>
+    <button id="btn-diag" class="tool-btn" type="button" onclick="copyDiagnostics()">复制诊断信息</button>
   </div>
 
   <div id="sections-root"></div>
@@ -900,6 +948,143 @@
           const errMsg = "保存失败 (errno=" + res.errno + "): " + (res.stderr || res.stdout || "unknown");
           showBanner(errMsg, "warn");
           ksuToast("保存失败");
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function copyTextToClipboard(text) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (_) {}
+      }
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      let copied = false;
+      try {
+        copied = document.execCommand("copy");
+      } catch (_) {
+        copied = false;
+      }
+      document.body.removeChild(ta);
+      return copied;
+    }
+
+    function openDiagnosticsPanel(text) {
+      const panel = document.getElementById("diag-panel");
+      const ta = document.getElementById("diag-text");
+      ta.value = text;
+      panel.classList.add("show");
+      ta.focus();
+      ta.select();
+    }
+
+    function closeDiagnosticsPanel() {
+      document.getElementById("diag-panel").classList.remove("show");
+    }
+
+    function selectDiagnosticsText() {
+      const ta = document.getElementById("diag-text");
+      ta.focus();
+      ta.select();
+    }
+
+    async function copyDiagnostics() {
+      const btn = document.getElementById("btn-diag");
+      btn.disabled = true;
+      try {
+        let report = "";
+        if (!window.ksu || typeof window.ksu.exec !== "function") {
+          report = [
+            "=== I'm Pad Ultra Diagnostics (Preview) ===",
+            "time: " + new Date().toISOString(),
+            "selected_scope: " + ([...selectedSet].join(", ") || "(empty)"),
+            "note: KernelSU WebUI exec interface unavailable in preview mode",
+          ].join("\n");
+        } else {
+          const cmd = [
+            'echo "=== I\'m Pad Ultra Diagnostics ==="',
+            'echo "time: $(date -Iseconds 2>/dev/null || date)"',
+            'PROP=""',
+            'for p in /data/adb/modules/impad_ultra_zygisk/module.prop /data/adb/modules_update/impad_ultra_zygisk/module.prop; do',
+            '  [ -f "$p" ] && PROP="$p" && break',
+            'done',
+            'if [ -n "$PROP" ]; then',
+            '  VER=$(grep "^version=" "$PROP" | head -1 | cut -d= -f2-)',
+            '  CODE=$(grep "^versionCode=" "$PROP" | head -1 | cut -d= -f2-)',
+            '  echo "module: ${VER:-unknown} (${CODE:-unknown})"',
+            'else',
+            '  echo "module: unknown"',
+            'fi',
+            'echo "android: $(getprop ro.build.version.release) (SDK $(getprop ro.build.version.sdk)) abi=$(getprop ro.product.cpu.abi)"',
+            'echo "device: brand=$(getprop ro.product.brand) mfg=$(getprop ro.product.manufacturer) model=$(getprop ro.product.model)"',
+            'echo "rom: fingerprint=$(getprop ro.build.fingerprint) chars=$(getprop ro.build.characteristics)"',
+            'echo "root: ksu=$(ksud -V 2>/dev/null || echo none) magisk=$(magisk -v 2>/dev/null || echo none)"',
+            'ZMODS=""',
+            'for d in /data/adb/modules/*; do',
+            '  [ -d "$d" ] || continue',
+            '  id=${d##*/}',
+            '  case "$id" in',
+            '    *zygisk*|*lsposed*|*shamiko*|*tricky*|*impad*)',
+            '      st="enabled"; [ -f "$d/disable" ] && st="disabled"',
+            '      ZMODS="${ZMODS}${id}(${st}) "',
+            '      ;;',
+            '  esac',
+            'done',
+            'echo "related_modules: ${ZMODS:-none}"',
+            'echo "--- scope.conf ---"',
+            'CONF=""',
+            'for p in /data/adb/modules_update/impad_ultra_zygisk/scope.conf /data/adb/modules/impad_ultra_zygisk/scope.conf /data/adb/impad_ultra_scope.conf; do',
+            '  [ -f "$p" ] && CONF="$p" && break',
+            'done',
+            'if [ -n "$CONF" ]; then',
+            '  echo "path: $CONF"',
+            '  cat "$CONF"',
+            'else',
+            '  echo "(not found)"',
+            'fi',
+            'echo "--- recent module logs (tail 80) ---"',
+            'LOGS=$(logcat -d -v time 2>/dev/null | grep -E "ImpPad|ImpZygiskEntry|ArtHookBridge|ModuleActivator|ImPadCow|impadultra|impad_zygisk" | tail -n 80 || true)',
+            'if [ -n "$LOGS" ]; then',
+            '  printf "%s\\n" "$LOGS"',
+            'else',
+            '  echo "(no matching logcat lines)"',
+            'fi',
+          ].join("\n");
+
+          const res = await ksuExec(cmd);
+          if (res.errno === 0 && res.stdout.trim()) {
+            report = res.stdout.trim();
+          } else {
+            report = [
+              "=== I'm Pad Ultra Diagnostics (Partial) ===",
+              "time: " + new Date().toISOString(),
+              "errno: " + res.errno,
+              "stderr: " + (res.stderr || ""),
+              "selected_scope: " + ([...selectedSet].join(", ") || "(empty)"),
+            ].join("\n");
+          }
+        }
+
+        const copied = await copyTextToClipboard(report);
+        if (copied) {
+          closeDiagnosticsPanel();
+          showBanner("诊断信息已复制到剪贴板。", "ok");
+          ksuToast("诊断信息已复制");
+        } else {
+          openDiagnosticsPanel(report);
+          showBanner("自动复制受限，请在下方文本框手动全选复制。", "warn");
+          ksuToast("请手动复制诊断信息");
         }
       } finally {
         btn.disabled = false;

@@ -1,13 +1,13 @@
-简体中文 | [English](https://github.com/ezta23x/I-Am-Pad-Ultra/blob/master/README_EN.md)
+简体中文 | [English](https://github.com/yocolus/I-Am-Pad-Ultra/blob/master/README_EN.md)
 
 # I'm Pad Ultra
 
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 ![Android API](https://img.shields.io/badge/API-27%2B-brightgreen.svg)
 ![Mode](https://img.shields.io/badge/Mode-Zygisk%20%7C%20LSPosed-orange.svg)
-[![Release](https://img.shields.io/github/v/release/ezta23x/I-Am-Pad-Ultra?label=Release)](https://github.com/ezta23x/I-Am-Pad-Ultra/releases/latest)
+[![Release](https://img.shields.io/github/v/release/yocolus/I-Am-Pad-Ultra?label=Release)](https://github.com/yocolus/I-Am-Pad-Ultra/releases/latest)
 
-**Android Zygisk & LSPosed 平板多端协同登录模块** · Enable Pad / tablet multi-device co-login on Android phones for QQ, WeChat, TIM, WeCom, DingTalk, DingTalk Global, Xiaohongshu, and Pinduoduo while keeping native phone UI and hardware identity.
+**Android Zygisk & LSPosed 平板多端协同登录模块** · Enable Pad / tablet multi-device co-login on Android phones for QQ, WeChat, TIM, WeCom, DingTalk, Xiaohongshu, and Pinduoduo while keeping native phone UI and hardware identity.
 
 ---
 
@@ -19,14 +19,14 @@
 
 - **全线不改机型**：包括小红书在内全部支持应用均不再伪装 `Build.MODEL` 等机型参数，保留真机硬件标识与原生手机排版。
 - **免框架双模式**：一套代码同时提供 Zygisk 独立版与 LSPosed 版；Zygisk 版纯内存加载无文件落地，主流机型 QQ / TIM 写时复制覆盖后即刻卸载、零 Hook 零驻留。
-- **覆盖全、支持分身**：原生支持 12 款主流及政企应用与多开分身；Zygisk 首次刷入自动启用已安装的兼容应用，并在 WebUI 中支持全应用搜索与分身管理。
+- **覆盖全、支持分身**：原生支持 11 款主流及政企应用与多开分身；Zygisk 首次刷入自动启用已安装的兼容应用，并在 WebUI 中支持全应用搜索与分身管理。
 - **精准省电**：微信按调用栈限定判定并同步保活 `:push` 进程、跳过无关子进程；混淆方法经 `DexKit` 解析后自动缓存至 `code_cache`，后续冷启动免扫 DEX。
 
 ---
 
 ## 运行模式与下载
 
-可在 [GitHub Releases](https://github.com/ezta23x/I-Am-Pad-Ultra/releases) 或 [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases) 下载对应构建产物：
+可在 [GitHub Releases](https://github.com/yocolus/I-Am-Pad-Ultra/releases) 或 [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases) 下载对应构建产物：
 
 | 模式 | 下载产物 | 运行环境 | 适用说明 |
 | :--- | :--- | :--- | :--- |
@@ -45,8 +45,7 @@
 | **TIM** | `com.tencent.tim` | `4.1.0` | 全品牌手机平板协同登录 |
 | **微信** | `com.tencent.mm` | `8.0.80` | 作为平板同时登录，保留手机端 UI 与后台保活 |
 | **企业微信** | `com.tencent.wework` | `5.0.13` | 开启平板端多设备同时在线 |
-| **钉钉** | `com.alibaba.android.rimet` | `9.0.10` | 开启多端同时登录 |
-| **钉钉国际版** | `com.alibaba.dingtalk.global` | `9.0.110` | 开启国际版多端同时登录 |
+| **钉钉** | `com.alibaba.android.rimet` | `9.0.10` | 开启多端同时登录（邮箱登录页可用，首页入口待进一步适配） |
 | **小红书** | `com.xingin.xhs` | `9.54.1` | 零机型伪装开启平板端多设备登录 |
 | **拼多多** | `com.xunmeng.pinduoduo` | `8.34.0` | 主进程平板登录，保持手机端商品流排版 |
 | **政企定制端** | `com.airchina.wecompro` / `com.zwfw.YueZhengYi` / `com.cscec.portal` / `cn.powerchina.pact` | — | 国航之翼、粤政易、中建门户、中电建平板协同登录 |
@@ -72,7 +71,7 @@
 - **框架注入痕迹**：LSPosed 模式下主流机型 QQ / TIM 同样走零方法 Hook 路径，但框架自身注入痕迹无法由模块消除；对风控敏感的场景建议改用 Zygisk 模式。
 - **多品牌兼容性说明**：当前主要基于小米真机实测验证，OPPO / 一加 / 真我等需挂钩厂商系统特征接口的机型无法做到进程零驻留，不同品牌或第三方 ROM 如遇问题欢迎附日志反馈。
 - **环境隐藏**：若目标应用存在 Root、挂载或管理器包名检测，请配合 Shamiko、Zygisk Assistant、HMA 等常规隐藏方案使用。
-- **问题反馈**：请先对照上述排查项确认无误后，前往 [GitHub Issues](https://github.com/ezta23x/I-Am-Pad-Ultra/issues) 按模板提交机型、ROM、模式与日志信息。
+- **问题反馈**：请先对照上述排查项确认无误后，前往 [GitHub Issues](https://github.com/yocolus/I-Am-Pad-Ultra/issues) 按模板提交机型、ROM、模式与日志信息。
 
 ---
 
@@ -98,7 +97,7 @@
   -PreleaseKeyPassword=<key-password>
 ```
 
-Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](https://github.com/ezta23x/I-Am-Pad-Ultra/blob/master/impad-zygisk/README.md)。
+Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](https://github.com/yocolus/I-Am-Pad-Ultra/blob/master/impad-zygisk/README.md)。
 
 ---
 
@@ -106,4 +105,4 @@ Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](https
 
 参考与致谢：[Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad)、[SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad)、[NKU100/ImPad](https://github.com/NKU100/ImPad)、[roro2239/TabletHook](https://github.com/roro2239/TabletHook)。
 
-本项目基于 [GPL-3.0](https://github.com/ezta23x/I-Am-Pad-Ultra/blob/master/LICENSE) 协议开源。
+本项目基于 [GPL-3.0](https://github.com/yocolus/I-Am-Pad-Ultra/blob/master/LICENSE) 协议开源。
