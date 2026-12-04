@@ -15,11 +15,11 @@
 
 多数移动应用限制同一账号仅能在一台手机登录，但允许与一台平板同时在线。**I'm Pad Ultra** 让当前手机以平板协同端身份登录目标应用，实现两台手机同时在线与消息同步，同时保留手机端原生界面排版、屏幕密度与设备硬件标识。
 
-## 为什么选择 Ultra
+## Ultra 的特点
 
-- **全线不改机型**：全部支持应用均不再伪装 `Build.MODEL` 等机型参数，保留真机硬件标识与原生手机排版。
+- **全线不改机型**：全部支持应用均不伪装 `Build.MODEL` 等机型参数，保留真机硬件标识与原生手机排版。
 - **免框架双模式**：一套代码同时提供 Zygisk 独立版与 LSPosed 版；Zygisk 版纯内存加载无文件落地，主流机型 QQ / TIM 写时复制覆盖后即刻卸载、零 Hook 零驻留。
-- **覆盖全、支持分身**：原生支持 11 款主流及政企应用与多开分身；Zygisk 首次刷入自动启用已安装的兼容应用，并在 WebUI 中支持全应用搜索与分身管理。
+- **覆盖全、支持分身**：原生支持 12 款主流及政企应用与多开分身；Zygisk 首次刷入自动启用已安装的兼容应用，并在 WebUI 中支持全应用搜索与分身管理。
 - **精准省电**：微信按调用栈限定判定并同步保活 `:push` 进程、跳过无关子进程；混淆方法经 `DexKit` 解析后自动缓存至 `code_cache`，后续冷启动免扫 DEX。
 
 ---
@@ -45,8 +45,8 @@
 | **TIM** | `com.tencent.tim` | `4.1.0` | 全品牌手机平板协同登录 |
 | **微信** | `com.tencent.mm` | `8.0.80` | 作为平板同时登录，保留手机端 UI 与后台保活 |
 | **企业微信** | `com.tencent.wework` | `5.0.13` | 开启平板端多设备同时在线 |
-| **钉钉** | `com.alibaba.android.rimet` | `9.0.10` | 开启多端同时登录（邮箱登录页可用，首页入口待进一步适配） |
-| **小红书** | `com.xingin.xhs` | `9.54.1` | 零机型伪装开启平板端多设备登录 |
+| **钉钉** | `com.alibaba.android.rimet` / `com.alibaba.dingtalk.global` | `9.0.10` / `9.0.110` | 国内版与国际版（Global）均支持作为平板同时登录 |
+| **小红书** | `com.xingin.xhs` | `9.54.1` | 开启平板端多设备登录，保留手机端排版体验 |
 | **拼多多** | `com.xunmeng.pinduoduo` | `8.34.0` | 主进程平板登录，保持手机端商品流排版 |
 | **政企定制端** | `com.airchina.wecompro` / `com.zwfw.YueZhengYi` / `com.cscec.portal` / `cn.powerchina.pact` | — | 国航之翼、粤政易、中建门户、中电建平板协同登录 |
 
@@ -78,7 +78,7 @@
 ## 实现原理
 
 - **QQ / TIM**：主流机型通过进程内 `/dev/__properties__` 写时复制覆盖平板判定属性，保证 Native 与 Java 层读取一致且零方法 Hook；OPPO / 一加 / 真我等机型自动适配厂商系统特征接口。
-- **微信 / 小红书 / 拼多多**：微信在热补丁类加载完成、业务启动任务执行前安装 Hook，按调用栈限定登录与认证链路并保活 `:push` 进程；小红书覆盖本地设备类型与云端类型回调，无需伪装设备型号；拼多多仅注入主进程。
+- **微信 / 小红书 / 拼多多**：微信在热补丁类加载完成、业务启动任务执行前安装 Hook，按调用栈限定登录与认证链路并保活 `:push` 进程；小红书覆盖本地设备类型与云端类型回调；拼多多仅注入主进程。
 - **签名缓存**：需要解析混淆方法的宿主首次冷启动通过 `DexKit` 定位并缓存至应用 `code_cache`，宿主更新或热补丁变化时自动重建。
 
 ---
@@ -104,5 +104,7 @@ Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](https
 ## 致谢与许可
 
 参考与致谢：[Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad)、[SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad)、[NKU100/ImPad](https://github.com/NKU100/ImPad)、[roro2239/TabletHook](https://github.com/roro2239/TabletHook)。
+
+本项目的重构、逆向分析与适配优化借助了 Vibe Coding 辅助开发。
 
 本项目基于 [GPL-3.0](https://github.com/yocolus/I-Am-Pad-Ultra/blob/master/LICENSE) 协议开源。

@@ -177,11 +177,47 @@ internal class DexMethodCache private constructor(
         }
     }
 
+    internal data class ResolvedMethods(
+        val methods: Map<String, Method>,
+        val optionalMethods: Map<String, Method?>,
+    )
+
     internal data class ResolvedHooks(
         val methods: Map<String, Method>,
         val optionalMethods: Map<String, Method?>,
         val callers: List<Executable>,
     )
+
+    private class PartitionedTargets(
+        val resolved: Map<String, Method>,
+        val missing: Map<String, DexKitBridge.() -> DexMethod>,
+        val resolvedOptional: Map<String, Method?>,
+        val missingOptional: Map<String, DexKitBridge.() -> DexMethod?>,
+    )
+
+    /**
+     * Resolves required [finders] and [optionalFinders], caching both in `.oat_profile_meta`
+     * under a single [DexKitBridge] session on any cache miss.
+     */
+    fun findOrLoadBatch(
+        classLoader: ClassLoader,
+        finders: Map<String, DexKitBridge.() -> DexMethod>,
+        optionalFinders: Map<String, DexKitBridge.() -> DexMethod?> = emptyMap(),
+        invalidateOnFailure: Boolean = true,
+    ): ResolvedMethods = synchronized(lock) {
+        ensureLoaded()
+        val partitioned = partitionTargets(classLoader, finders, optionalFinders, invalidateOnFailure)
+        if (partitioned.missing.isEmpty() && partitioned.missingOptional.isEmpty()) {
+            return ResolvedMethods(partitioned.resolved, partitioned.resolvedOptional)
+        }
+
+        DexKitLoader.ensureLoaded()
+        return DexKitBridge.create(classLoader, true).use { bridge ->
+            val combined = resolveAndRecordMissing(bridge, classLoader, partitioned)
+            flushProps()
+            combined
+        }
+    }
 
     /**
      * Resolves required [finders] and [optionalFinders] together with their filtered direct
@@ -198,80 +234,25 @@ internal class DexMethodCache private constructor(
             { _, _, _, _ -> true },
     ): ResolvedHooks = synchronized(lock) {
         ensureLoaded()
-        val resolved = LinkedHashMap<String, Method>(finders.size)
-        val missing = LinkedHashMap<String, DexKitBridge.() -> DexMethod>()
-        for ((key, finder) in finders) {
-            val cached = loadCachedMethod(key, classLoader, invalidateOnFailure)
-            if (cached != null) {
-                resolved[key] = cached
-            } else {
-                missing[key] = finder
-            }
-        }
-
-        val resolvedOptional = LinkedHashMap<String, Method?>(optionalFinders.size)
-        val missingOptional = LinkedHashMap<String, DexKitBridge.() -> DexMethod?>()
-        for ((key, finder) in optionalFinders) {
-            when (val raw = props.getProperty(key)?.trim()) {
-                null, "" -> missingOptional[key] = finder
-                OPTIONAL_ABSENT_SENTINEL -> resolvedOptional[key] = null
-                else -> {
-                    val cached = loadCachedMethod(key, classLoader, invalidateOnFailure)
-                    if (cached != null) {
-                        resolvedOptional[key] = cached
-                    } else {
-                        missingOptional[key] = finder
-                    }
-                }
-            }
-        }
-
-        val cachedCallers = if (missing.isEmpty() && missingOptional.isEmpty()) {
+        val partitioned = partitionTargets(classLoader, finders, optionalFinders, invalidateOnFailure)
+        val cachedCallers = if (partitioned.missing.isEmpty() && partitioned.missingOptional.isEmpty()) {
             loadCachedCallers(callersCacheKey, classLoader, invalidateOnFailure)
         } else {
             null
         }
-        if (missing.isEmpty() && missingOptional.isEmpty() && cachedCallers != null) {
-            return ResolvedHooks(resolved, resolvedOptional, cachedCallers)
+        if (partitioned.missing.isEmpty() && partitioned.missingOptional.isEmpty() && cachedCallers != null) {
+            return ResolvedHooks(partitioned.resolved, partitioned.resolvedOptional, cachedCallers)
         }
 
         DexKitLoader.ensureLoaded()
         DexKitBridge.create(classLoader, true).use { bridge ->
-            val newlyFound = LinkedHashMap<String, DexMethod>(missing.size)
-            for ((key, finder) in missing) {
-                newlyFound[key] = bridge.finder()
-            }
-            val newlyResolved = LinkedHashMap<String, Method>(newlyFound.size)
-            for ((key, dexMethod) in newlyFound) {
-                newlyResolved[key] = dexMethod.getMethodInstance(classLoader)
-            }
-
-            val newlyFoundOptional = LinkedHashMap<String, DexMethod?>(missingOptional.size)
-            val newlyResolvedOptional = LinkedHashMap<String, Method?>(missingOptional.size)
-            for ((key, finder) in missingOptional) {
-                val dexMethod = runCatching { bridge.finder() }.getOrNull()
-                newlyFoundOptional[key] = dexMethod
-                newlyResolvedOptional[key] = dexMethod?.let { dm ->
-                    runCatching { dm.getMethodInstance(classLoader) }.getOrNull()
-                }
-            }
-
-            val allTargetMethods = LinkedHashMap<String, Method>(resolved.size + newlyResolved.size)
-            allTargetMethods.putAll(resolved)
-            allTargetMethods.putAll(newlyResolved)
-
-            val allOptionalMethods = LinkedHashMap<String, Method?>(
-                resolvedOptional.size + newlyResolvedOptional.size,
-            )
-            allOptionalMethods.putAll(resolvedOptional)
-            allOptionalMethods.putAll(newlyResolvedOptional)
-
+            val combined = resolveAndRecordMissing(bridge, classLoader, partitioned)
             val callerExecutables = LinkedHashMap<String, Executable>()
-            for ((targetKey, targetMethod) in allTargetMethods) {
+            for ((targetKey, targetMethod) in combined.methods) {
                 val callers = bridge.getMethodData(targetMethod)?.callers.orEmpty()
                 for (callerData in callers) {
                     if (!callerData.isMethod && !callerData.isConstructor) continue
-                    if (!callerFilter(targetKey, targetMethod, callerData.className, allOptionalMethods)) continue
+                    if (!callerFilter(targetKey, targetMethod, callerData.className, combined.optionalMethods)) continue
                     val serialized = callerData.toDexMethod().serialize()
                     if (callerExecutables.containsKey(serialized)) continue
                     val exec: Executable? = runCatching {
@@ -287,23 +268,101 @@ internal class DexMethodCache private constructor(
                 }
             }
 
-            for ((key, dexMethod) in newlyFound) {
-                val method = newlyResolved.getValue(key)
-                props.setProperty(key, dexMethod.serialize())
-                logger(Log.DEBUG, TAG, "Resolved [$key]: $method")
-            }
-            for ((key, dexMethod) in newlyFoundOptional) {
-                val method = newlyResolvedOptional[key]
-                props.setProperty(key, if (method != null && dexMethod != null) dexMethod.serialize() else OPTIONAL_ABSENT_SENTINEL)
-                logger(Log.DEBUG, TAG, "Resolved optional [$key]: $method")
-            }
             props.setProperty(
                 callersCacheKey,
                 encodeExecutableDescriptors(callerExecutables.keys.toList()),
             )
             flushProps()
-            return ResolvedHooks(allTargetMethods, allOptionalMethods, callerExecutables.values.toList())
+            return ResolvedHooks(combined.methods, combined.optionalMethods, callerExecutables.values.toList())
         }
+    }
+
+    private fun partitionTargets(
+        classLoader: ClassLoader,
+        finders: Map<String, DexKitBridge.() -> DexMethod>,
+        optionalFinders: Map<String, DexKitBridge.() -> DexMethod?>,
+        invalidateOnFailure: Boolean,
+    ): PartitionedTargets {
+        val resolved = LinkedHashMap<String, Method>(finders.size)
+        val missing = LinkedHashMap<String, DexKitBridge.() -> DexMethod>()
+        for ((key, finder) in finders) {
+            val cached = loadCachedMethod(key, classLoader, invalidateOnFailure)
+            if (cached != null) {
+                resolved[key] = cached
+            } else {
+                missing[key] = finder
+            }
+        }
+
+        val resolvedOptional = LinkedHashMap<String, Method?>(optionalFinders.size)
+        val missingOptional = LinkedHashMap<String, DexKitBridge.() -> DexMethod?>()
+        for ((key, finder) in optionalFinders) {
+            when (props.getProperty(key)?.trim()) {
+                null, "" -> missingOptional[key] = finder
+                OPTIONAL_ABSENT_SENTINEL -> resolvedOptional[key] = null
+                else -> {
+                    val cached = loadCachedMethod(key, classLoader, invalidateOnFailure)
+                    if (cached != null) {
+                        resolvedOptional[key] = cached
+                    } else {
+                        missingOptional[key] = finder
+                    }
+                }
+            }
+        }
+        return PartitionedTargets(resolved, missing, resolvedOptional, missingOptional)
+    }
+
+    private fun resolveAndRecordMissing(
+        bridge: DexKitBridge,
+        classLoader: ClassLoader,
+        partitioned: PartitionedTargets,
+    ): ResolvedMethods {
+        val newlyFound = LinkedHashMap<String, DexMethod>(partitioned.missing.size)
+        for ((key, finder) in partitioned.missing) {
+            newlyFound[key] = bridge.finder()
+        }
+        val newlyResolved = LinkedHashMap<String, Method>(newlyFound.size)
+        for ((key, dexMethod) in newlyFound) {
+            newlyResolved[key] = dexMethod.getMethodInstance(classLoader)
+        }
+
+        val newlyFoundOptional = LinkedHashMap<String, DexMethod?>(partitioned.missingOptional.size)
+        val newlyResolvedOptional = LinkedHashMap<String, Method?>(partitioned.missingOptional.size)
+        for ((key, finder) in partitioned.missingOptional) {
+            val dexMethod = runCatching { bridge.finder() }.getOrNull()
+            newlyFoundOptional[key] = dexMethod
+            newlyResolvedOptional[key] = dexMethod?.let { dm ->
+                runCatching { dm.getMethodInstance(classLoader) }.getOrNull()
+            }
+        }
+
+        val allTargetMethods = LinkedHashMap<String, Method>(
+            partitioned.resolved.size + newlyResolved.size,
+        )
+        allTargetMethods.putAll(partitioned.resolved)
+        allTargetMethods.putAll(newlyResolved)
+
+        val allOptionalMethods = LinkedHashMap<String, Method?>(
+            partitioned.resolvedOptional.size + newlyResolvedOptional.size,
+        )
+        allOptionalMethods.putAll(partitioned.resolvedOptional)
+        allOptionalMethods.putAll(newlyResolvedOptional)
+
+        for ((key, dexMethod) in newlyFound) {
+            props.setProperty(key, dexMethod.serialize())
+            logger(Log.DEBUG, TAG, "Resolved [$key]: ${newlyResolved.getValue(key)}")
+        }
+        for ((key, dexMethod) in newlyFoundOptional) {
+            val method = newlyResolvedOptional[key]
+            props.setProperty(
+                key,
+                if (method != null && dexMethod != null) dexMethod.serialize() else OPTIONAL_ABSENT_SENTINEL,
+            )
+            logger(Log.DEBUG, TAG, "Resolved optional [$key]: $method")
+        }
+
+        return ResolvedMethods(allTargetMethods, allOptionalMethods)
     }
 
     fun tryLoadCached(

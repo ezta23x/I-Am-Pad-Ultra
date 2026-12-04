@@ -15,11 +15,11 @@ Zygisk & LSPosed module to enable Pad / tablet multi-device login on Android pho
 
 Many mobile apps restrict an account to a single phone while allowing a simultaneous tablet session. **I'm Pad Ultra** lets your Android phone sign in as a companion tablet so two phones can stay online in parallel with synced messages, while keeping phone UI layouts, screen density, and hardware identifiers untouched.
 
-## Why Ultra
+## Key Features
 
-- **Zero Device-Model Spoofing**: All 11 supported apps, including Xiaohongshu, keep real `Build.MODEL` and hardware identifiers untouched alongside native phone UI layouts.
+- **Zero Device-Model Spoofing**: All 12 supported apps keep real `Build.MODEL` and hardware identifiers untouched alongside native phone UI layouts.
 - **Frameworkless Dual-Mode**: A single codebase powers both standalone Zygisk and LSPosed builds; Zygisk loads purely from memory without writing `.dex`/`.so` files to host directories and unloads immediately via `dlclose` for QQ / TIM on mainstream devices.
-- **Broad Coverage & App Clones**: Supports 11 mainstream and enterprise apps plus multi-instance clones; Zygisk first-install auto-enables installed compatible apps and clones, with search and clone management in KernelSU WebUI.
+- **Broad Coverage & App Clones**: Supports 12 mainstream and enterprise apps plus multi-instance clones; Zygisk first-install auto-enables installed compatible apps and clones, with search and clone management in KernelSU WebUI.
 - **Targeted & Power-Efficient**: WeChat restricts foldable spoofing by call stack, keeps `:push` stable, and skips unrelated subprocesses; obfuscated lookups are cached via `DexKit` in `code_cache`.
 
 ---
@@ -45,8 +45,8 @@ Download matching builds from [GitHub Releases](https://github.com/yocolus/I-Am-
 | **TIM** | `com.tencent.tim` | `4.1.0` | Universal cross-brand tablet co-login |
 | **WeChat** | `com.tencent.mm` | `8.0.80` | Companion tablet login while keeping phone UI and background keep-alive |
 | **WeCom** | `com.tencent.wework` | `5.0.13` | Enable tablet multi-device co-login |
-| **DingTalk** | `com.alibaba.android.rimet` | `9.0.10` | Enable multi-device login (works on email login page; home button pending further adaptation) |
-| **Xiaohongshu** | `com.xingin.xhs` | `9.54.1` | Model-spoof-free tablet multi-device login |
+| **DingTalk** | `com.alibaba.android.rimet` / `com.alibaba.dingtalk.global` | `9.0.10` / `9.0.110` | Companion tablet multi-device login for both Domestic and Global editions |
+| **Xiaohongshu** | `com.xingin.xhs` | `9.54.1` | Tablet multi-device login while keeping phone layout experience |
 | **Pinduoduo** | `com.xunmeng.pinduoduo` | `8.34.0` | Main-process tablet login while keeping phone product feed layout |
 | **Enterprise Clients** | `com.airchina.wecompro` / `com.zwfw.YueZhengYi` / `com.cscec.portal` / `cn.powerchina.pact` | — | Air China WeCom, YueZhengYi, CSCEC Portal, PowerChina Pact |
 
@@ -78,7 +78,7 @@ Download matching builds from [GitHub Releases](https://github.com/yocolus/I-Am-
 ## How It Works
 
 - **QQ / TIM**: On mainstream devices, both Zygisk and LSPosed modes apply process-local `/dev/__properties__` Copy-On-Write overrides for tablet detection properties so Native and Java reads match with zero method hooks. OPPO / OnePlus / realme / EEBBK devices automatically use OEM system-API adapters.
-- **WeChat / Xiaohongshu / Pinduoduo**: WeChat hooks right after hot-patch class loading completes, scoping foldable checks to login and authentication chains while adapting `:push` for reconnection; Xiaohongshu overrides local device-type getters and cloud classification updates without model spoofing; Pinduoduo injects only its main process.
+- **WeChat / Xiaohongshu / Pinduoduo**: WeChat hooks right after hot-patch class loading completes, scoping foldable checks to login and authentication chains while adapting `:push` for reconnection; Xiaohongshu overrides local device-type getters and cloud classification updates; Pinduoduo injects only its main process.
 - **Signature Caching**: Hosts requiring obfuscation resolution scan target methods once via `DexKit` and persist descriptors in `code_cache` until host updates or hot-patches invalidate them.
 
 ---
@@ -104,5 +104,7 @@ See [impad-zygisk/README.md](impad-zygisk/README.md) for the native Zygisk modul
 ## Credits & License
 
 Inspired by and referencing: [Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad), [SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad), [NKU100/ImPad](https://github.com/NKU100/ImPad), and [roro2239/TabletHook](https://github.com/roro2239/TabletHook).
+
+Built with Vibe Coding assistance for refactoring, reverse-engineering analysis, and adaptation.
 
 Licensed under [GPL-3.0](LICENSE).

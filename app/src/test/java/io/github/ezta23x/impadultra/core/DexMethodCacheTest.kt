@@ -93,4 +93,36 @@ class DexMethodCacheTest {
         assertNull(reader.tryLoadCached("m_w1", cl, invalidateOnFailure = true))
         assertNull(reader.getRaw("m_w1"))
     }
+
+    @Test
+    fun findOrLoadBatch_returnsCachedRequiredAndOptionalMethodsWithoutDexKit() {
+        val cacheDir = tempFolder.newFolder("code_cache_batch")
+        val writer = DexMethodCache.forTesting(cacheDir, "400_1000_25")
+        val targetDescriptor =
+            "Lio/github/ezta23x/impadultra/core/DexMethodCacheTest\$BatchFixture;->sample()Z"
+        writer.putRaw("m_req", targetDescriptor)
+        writer.putRaw("m_opt_absent", DexMethodCache.OPTIONAL_ABSENT_SENTINEL)
+
+        val reader = DexMethodCache.forTesting(cacheDir, "400_1000_25")
+        val cl = DexMethodCacheTest::class.java.classLoader!!
+        val resolved = reader.findOrLoadBatch(
+            classLoader = cl,
+            finders = mapOf("m_req" to { error("required finder must not run on cache hit") }),
+            optionalFinders = mapOf(
+                "m_opt_absent" to { error("optional finder must not run on absent sentinel hit") },
+            ),
+        )
+
+        assertEquals(
+            BatchFixture::class.java.getDeclaredMethod("sample"),
+            resolved.methods.getValue("m_req"),
+        )
+        assertNull(resolved.optionalMethods.getValue("m_opt_absent"))
+        assertTrue(resolved.optionalMethods.containsKey("m_opt_absent"))
+    }
+
+    @Suppress("unused")
+    private class BatchFixture {
+        fun sample(): Boolean = true
+    }
 }
