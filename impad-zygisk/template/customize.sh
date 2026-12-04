@@ -164,6 +164,44 @@ ui_print "- Extracting WebUI"
 mkdir -p "$MODPATH/webroot"
 extract "$ZIPFILE" "webroot/index.html" "$MODPATH"
 
+init_default_scope() {
+  out_conf=$1
+  printf '%s\n' '# I'\''m Pad Ultra Zygisk scope' > "$out_conf"
+
+  pkg_candidates=$(
+    { pm list packages 2>/dev/null || cmd package list packages 2>/dev/null || true; } |
+      sed 's/^package://; s/\r$//'
+  )
+
+  if [ -z "$pkg_candidates" ]; then
+    pkg_candidates=$(
+      for d in /data/user/0/* /data/data/*; do
+        [ -d "$d" ] && printf '%s\n' "${d##*/}"
+      done
+    )
+  fi
+
+  matched=$(printf '%s\n' "$pkg_candidates" | grep -E '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' | sort -u)
+  count=0
+  for pkg in $matched; do
+    [ "$pkg" = "io.github.ezta23x.impadultra" ] && continue
+    case "$pkg" in
+      *com.tencent.mobileqq*|*com.tencent.tim*|*com.tencent.mm*|*com.tencent.wework*|*com.alibaba.android.rimet*|*com.alibaba.dingtalk.global*|*com.xingin.xhs*|*com.xunmeng.pinduoduo*|*com.airchina.wecompro*|*com.zwfw.YueZhengYi*|*com.cscec.portal*|*cn.powerchina.pact*)
+        printf '%s\n' "$pkg" >> "$out_conf"
+        count=$((count + 1))
+        ;;
+    esac
+  done
+
+  if [ "$count" -eq 0 ]; then
+    printf '%s\n' 'com.tencent.mobileqq' >> "$out_conf"
+    ui_print "  Initialized default scope (fallback: QQ)"
+  else
+    ui_print "  Initialized default scope ($count installed compatible app(s))"
+  fi
+  ui_print "  Manage enabled apps & clones anytime in KernelSU WebUI"
+}
+
 ui_print "- Configuring app scope"
 PERSIST_SCOPE="/data/adb/impad_ultra_scope.conf"
 OLD_SCOPE="/data/adb/modules/impad_ultra_zygisk/scope.conf"
@@ -175,13 +213,12 @@ elif [ -f "$PERSIST_SCOPE" ]; then
   cp -f "$PERSIST_SCOPE" "$MODPATH/scope.conf"
   ui_print "  Restored scope from $PERSIST_SCOPE"
 else
-  printf '%s\n' '# I'\''m Pad Ultra Zygisk scope' 'com.tencent.mobileqq' > "$MODPATH/scope.conf"
+  init_default_scope "$MODPATH/scope.conf"
   cp -f "$MODPATH/scope.conf" "$PERSIST_SCOPE"
-  ui_print "  Initialized default scope (QQ only)"
 fi
 chmod 0644 "$PERSIST_SCOPE" 2>/dev/null || true
 
-for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.wework com.alibaba.android.rimet com.airchina.wecompro com.zwfw.YueZhengYi cn.powerchina.pact com.cscec.portal com.xingin.xhs com.xunmeng.pinduoduo; do
+for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.wework com.alibaba.android.rimet com.alibaba.dingtalk.global com.airchina.wecompro com.zwfw.YueZhengYi cn.powerchina.pact com.cscec.portal com.xingin.xhs com.xunmeng.pinduoduo; do
   for cdir in /data/user/*/"$pkg"/code_cache; do
     [ -d "$cdir" ] || continue
     rm -f "$cdir"/.oat_rt_*

@@ -20,7 +20,8 @@ internal class DingTalkHooker : AppHooker {
     }
 
     override fun matchesPackage(packageName: String): Boolean =
-        packageName.contains("com.alibaba.android.rimet")
+        packageName.contains("com.alibaba.android.rimet") ||
+            packageName.contains("com.alibaba.dingtalk.global")
 
     override fun matchesClassLoader(classLoader: ClassLoader?): Boolean =
         classLoader.hasAnyClass("com.alibaba.android.rimet.LauncherApplication")

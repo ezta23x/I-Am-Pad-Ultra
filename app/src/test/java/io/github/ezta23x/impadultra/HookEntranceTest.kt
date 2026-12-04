@@ -115,6 +115,8 @@ class HookEntranceTest {
         val dingTalk = DingTalkHooker()
         assertTrue(dingTalk.matchesPackage("com.alibaba.android.rimet"))
         assertTrue(dingTalk.matchesPackage("com.alibaba.android.rimet2"))
+        assertTrue(dingTalk.matchesPackage("com.alibaba.dingtalk.global"))
+        assertTrue(dingTalk.matchesPackage("com.alibaba.dingtalk.global2"))
         assertFalse(dingTalk.matchesPackage("com.example.rimet"))
 
         val pdd = PddHooker()
