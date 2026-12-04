@@ -25,7 +25,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
       - name: Build with Gradle
-        run: ./gradlew assemble
+        run: ./gradlew testDebugUnitTest assemble
 
       - name: Check signing secrets
         id: check_secrets
@@ -126,6 +126,38 @@ jobs:
             --title "$VERSION_NAME" \
             --notes "$NOTES"
 
+      - name: Sync README to LSPosed Repo
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || (startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')))
+        env:
+          GH_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}
+          SHOP_REPO: Xposed-Modules-Repo/io.github.ezta23x.impadultra
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "LSPOSED_REPO_TOKEN not set; skipping LSPosed README sync."
+            exit 0
+          fi
+          LOCAL_B64=$(base64 -w 0 README.md)
+          REMOTE_JSON=$(gh api "repos/${SHOP_REPO}/contents/README.md" 2>/dev/null || true)
+          REMOTE_B64=$(printf '%s' "$REMOTE_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin); print("".join(d.get("content","").split()))' 2>/dev/null || true)
+          REMOTE_SHA=$(printf '%s' "$REMOTE_JSON" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("sha",""))' 2>/dev/null || true)
+          if [ "$LOCAL_B64" = "$REMOTE_B64" ]; then
+            echo "LSPosed repo README.md is already up to date."
+            exit 0
+          fi
+          if [ -n "$REMOTE_SHA" ]; then
+            gh api -X PUT "repos/${SHOP_REPO}/contents/README.md" \
+              -f message="docs: sync README with main repository" \
+              -f content="$LOCAL_B64" \
+              -f sha="$REMOTE_SHA" \
+              -f branch="main" >/dev/null
+          else
+            gh api -X PUT "repos/${SHOP_REPO}/contents/README.md" \
+              -f message="docs: sync README with main repository" \
+              -f content="$LOCAL_B64" \
+              -f branch="main" >/dev/null
+          fi
+          echo "Synced README.md to ${SHOP_REPO}."
+
   build_zygisk:
     needs: build
     runs-on: ubuntu-latest
@@ -146,6 +178,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Run Rust unit tests
+        run: |
+          cd impad-zygisk/native
+          cargo test --lib
 
       - name: Install Android NDK
         run: |
@@ -235,3 +272,65 @@ jobs:
           OUT_ZIP="impad.ultra-zygisk-${VERSION_NAME}.zip"
           cp "$ZIP" "$OUT_ZIP"
           gh release upload "$SHOP_TAG" "$OUT_ZIP" --repo "$SHOP_REPO" --clobber
+
+      - name: Publish Zygisk updateJson
+        if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_NAME="${VERSION_NAME:-${TAG#v}}"
+          ZIP_URL="https://github.com/${REPO}/releases/download/${TAG}/impad.ultra-zygisk-${VERSION_NAME}.zip"
+          CHANGELOG_URL="https://raw.githubusercontent.com/${REPO}/master/impad-zygisk/changelog.md"
+          NOTES=$(gh release view "$TAG" --repo "$REPO" --json body -q .body 2>/dev/null || true)
+          if [ -z "$NOTES" ]; then
+            NOTES=$(printf '## I'\''m Pad Ultra %s\n\nhttps://github.com/%s/releases/tag/%s' "$TAG" "$REPO" "$TAG")
+          fi
+          printf '%s\n' "$NOTES" > /tmp/impad_changelog.md
+          python3 -c '
+          import json, sys
+          data = {
+              "version": sys.argv[1],
+              "versionCode": int(sys.argv[2]),
+              "zipUrl": sys.argv[3],
+              "changelog": sys.argv[4],
+          }
+          with open("/tmp/impad_update.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          ' "$VERSION_NAME" "$VERSION_CODE" "$ZIP_URL" "$CHANGELOG_URL"
+
+          update_repo_file() {
+            local path="$1"
+            local local_file="$2"
+            local msg="$3"
+            local local_b64
+            local_b64=$(base64 -w 0 "$local_file")
+            local remote_json remote_b64 remote_sha
+            remote_json=$(gh api "repos/${REPO}/contents/${path}?ref=master" 2>/dev/null || true)
+            remote_b64=$(printf '%s' "$remote_json" | python3 -c 'import sys,json; d=json.load(sys.stdin); print("".join(d.get("content","").split()))' 2>/dev/null || true)
+            remote_sha=$(printf '%s' "$remote_json" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("sha",""))' 2>/dev/null || true)
+            if [ "$local_b64" = "$remote_b64" ]; then
+              echo "${path} unchanged."
+              return 0
+            fi
+            if [ -n "$remote_sha" ]; then
+              gh api -X PUT "repos/${REPO}/contents/${path}" \
+                -f message="$msg" \
+                -f content="$local_b64" \
+                -f sha="$remote_sha" \
+                -f branch="master" >/dev/null
+            else
+              gh api -X PUT "repos/${REPO}/contents/${path}" \
+                -f message="$msg" \
+                -f content="$local_b64" \
+                -f branch="master" >/dev/null
+            fi
+            echo "Updated ${path} on master."
+          }
+
+          update_repo_file "impad-zygisk/changelog.md" "/tmp/impad_changelog.md" "chore(zygisk): update changelog for ${TAG} [skip ci]"
+          update_repo_file "impad-zygisk/update.json" "/tmp/impad_update.json" "chore(zygisk): update update.json for ${TAG} [skip ci]"
