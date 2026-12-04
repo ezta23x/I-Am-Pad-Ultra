@@ -19,7 +19,7 @@
 
 - **全线不改机型**：全部支持应用均不伪装 `Build.MODEL` 等机型参数，保留真机硬件标识与原生手机排版。
 - **免框架双模式**：一套代码同时提供 Zygisk 独立版与 LSPosed 版；Zygisk 版纯内存加载无文件落地，主流机型 QQ / TIM 写时复制覆盖后即刻卸载、零 Hook 零驻留。
-- **覆盖全、支持分身**：原生支持 12 款主流及政企应用与多开分身；Zygisk 首次刷入自动启用已安装的兼容应用，并在 WebUI 中支持全应用搜索与分身管理。
+- **覆盖全、支持分身**：原生支持 12 款主流及政企应用与多开分身；Zygisk 首次刷入自动启用已安装的兼容应用与系统分身，WebUI 支持全应用搜索、按用户空间独立开关分身以及一键复制诊断日志。
 - **精准省电**：微信按调用栈限定判定并同步保活 `:push` 进程、跳过无关子进程；混淆方法经 `DexKit` 解析后自动缓存至 `code_cache`，后续冷启动免扫 DEX。
 
 ---
@@ -56,8 +56,8 @@
 
 ### Zygisk 模式
 1. 在 KernelSU 搭配 ZygiskNext 或 ReZygisk，或在已开启 Zygisk 的 Magisk 中刷入 `impad.ultra-zygisk-*.zip` 并重启手机。
-2. 首次刷入会自动识别并启用本机已安装的兼容应用与分身；升级刷入会保留既有作用域配置。如需增删应用，请在 KernelSU 模块列表打开 **WebUI**，搜索或勾选目标应用与分身并点击 **「保存」**。
-3. 无 WebUI 环境可直接编辑 `/data/adb/modules/impad_ultra_zygisk/scope.conf`，每行填写一个包名，保存后强行停止目标应用即可生效。
+2. 首次刷入会自动识别并启用本机已安装的兼容应用与系统分身；升级刷入会保留既有作用域配置。如需增删应用，请在 KernelSU 模块列表打开 **WebUI**，搜索或按用户空间独立勾选目标应用与分身并点击 **「保存」**。
+3. 无 WebUI 环境可直接编辑 `/data/adb/modules/impad_ultra_zygisk/scope.conf`，每行填写一个包名（或使用 `包名@用户ID` 精确控制主空间/双开分身，如 `com.tencent.mm@0`、`com.tencent.mm@999`），保存后强行停止目标应用即可生效。
 
 ### LSPosed 模式
 1. 安装 `impad.ultra-*-release.apk` 并在 LSPosed 管理器中启用模块。
@@ -71,7 +71,7 @@
 - **框架注入痕迹**：LSPosed 模式下主流机型 QQ / TIM 同样走零方法 Hook 路径，但框架自身注入痕迹无法由模块消除；对风控敏感的场景建议改用 Zygisk 模式。
 - **多品牌兼容性说明**：当前主要基于小米真机实测验证，OPPO / 一加 / 真我等需挂钩厂商系统特征接口的机型无法做到进程零驻留，不同品牌或第三方 ROM 如遇问题欢迎附日志反馈。
 - **环境隐藏**：若目标应用存在 Root、挂载或管理器包名检测，请配合 Shamiko、Zygisk Assistant、HMA 等常规隐藏方案使用。
-- **问题反馈**：请先对照上述排查项确认无误后，前往 [GitHub Issues](https://github.com/yocolus/I-Am-Pad-Ultra/issues) 按模板提交机型、ROM、模式与日志信息。
+- **问题反馈**：请先对照上述排查项确认无误后，前往 [GitHub Issues](https://github.com/yocolus/I-Am-Pad-Ultra/issues) 按模板提交机型、ROM、模式与日志信息（Zygisk 模式可在 WebUI 点击 **「复制诊断信息」** 一键收集）。
 
 ---
 
