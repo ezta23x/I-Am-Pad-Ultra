@@ -49,7 +49,6 @@ object ZygiskEntry {
                 ZygiskRuntimeInfo.dexKitRegistered = dexKitRegistered
 
                 check(nativeInitialize()) { "failed to init ART hook runtime" }
-                ArtHookBridge.ensureInterpreterBridgeReady()
 
                 val bridge: IHookBridge = ArtHookBridge()
                 val embedded = EmbeddedXposedInterface(bridge)

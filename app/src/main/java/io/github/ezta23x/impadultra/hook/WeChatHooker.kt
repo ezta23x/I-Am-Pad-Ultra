@@ -218,10 +218,10 @@ internal class WeChatHooker : AppHooker {
                     )
                     return@runCatching true
                 }
-                if (isEarlyAttempt && !allowEarlyScan) {
+                if (isEarlyAttempt) {
                     return@runCatching false
                 }
-            } else if (isEarlyAttempt && !allowEarlyScan) {
+            } else if (isEarlyAttempt) {
                 return@runCatching tryInstallFromCacheOnly(module, cache, classLoader)
             }
 

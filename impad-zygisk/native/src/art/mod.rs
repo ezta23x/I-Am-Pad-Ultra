@@ -255,35 +255,6 @@ fn get_prot_for_addr(addr: usize) -> Option<c_int> {
     None
 }
 
-fn is_addr_in_libart_exec(addr: usize) -> bool {
-    if addr == 0 {
-        return false;
-    }
-    let Some(bytes) = crate::so_hider::read_self_maps() else {
-        return false;
-    };
-    for line in bytes.split(|&b| b == b'\n') {
-        let s = std::str::from_utf8(line).unwrap_or("");
-        let mut parts = s.split_whitespace();
-        let range = parts.next().unwrap_or("");
-        let perms = parts.next().unwrap_or("");
-        if !perms.contains('x') {
-            continue;
-        }
-        let Some((ss, es)) = range.split_once('-') else {
-            continue;
-        };
-        let start = usize::from_str_radix(ss, 16).unwrap_or(0);
-        let end = usize::from_str_radix(es, 16).unwrap_or(0);
-        if addr >= start && addr < end {
-            let path = parts.nth(3).unwrap_or("");
-            let base = path.rsplit('/').next().unwrap_or(path);
-            return base == "libart.so" || base == "libartd.so";
-        }
-    }
-    false
-}
-
 // ── JNI initialization helpers ─────────────────────────────────────────────────────────────
 
 /// Find Executable.artMethod (J) and Executable.accessFlags (I) field IDs.
@@ -633,7 +604,7 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
     if quick_to_interp != 0 {
         G_QUICK_TO_INTERP_BRIDGE.store(quick_to_interp, Ordering::Release);
     } else {
-        logw!("Zygisk: art_quick_to_interpreter_bridge ELF lookup missed; awaiting stub_probe");
+        logw!("Zygisk: art_quick_to_interpreter_bridge unavailable; caller deoptimization disabled");
     }
 
     *G_HOOK_RECORDS.lock().unwrap() = Some(HashMap::new());
@@ -840,39 +811,6 @@ pub fn unhook_method(_env: *mut RawJNIEnv, target_art: usize, backup_art: usize)
         .remove(&target_art);
     logi!("Zygisk: unhooked target={:#x}", target_art);
     0
-}
-
-/// Fallback probe for `art_quick_to_interpreter_bridge` when ELF symbol lookup fails
-/// (e.g., Android 16 hidden symbol + app namespace blocking `liblzma.so`).
-/// Caller must invoke the non-AOT stub method once before passing its Executable here
-/// so its quick entry point has resolved to `art_quick_to_interpreter_bridge`.
-pub fn probe_interpreter_bridge(env: *mut RawJNIEnv, stub_executable: jobject) -> bool {
-    if !is_initialized() || stub_executable.is_null() {
-        return false;
-    }
-    if G_QUICK_TO_INTERP_BRIDGE.load(Ordering::Acquire) != 0 {
-        return true;
-    }
-    let stub_art = get_art_method(env, stub_executable);
-    if stub_art == 0 {
-        return false;
-    }
-    let ep_off = G_ENTRY_POINT_OFFSET.load(Ordering::Relaxed);
-    let entry_point = unsafe { ((stub_art + ep_off) as *const usize).read_volatile() };
-    if is_addr_in_libart_exec(entry_point) {
-        G_QUICK_TO_INTERP_BRIDGE.store(entry_point, Ordering::Release);
-        logi!(
-            "Zygisk: art_quick_to_interpreter_bridge resolved via stub_probe={:#x}",
-            entry_point
-        );
-        true
-    } else {
-        logw!(
-            "Zygisk: stub_probe entry_point={:#x} is outside libart exec mapping",
-            entry_point
-        );
-        false
-    }
 }
 
 fn log_deopt_failure_once(reason: &str, target_art: usize) {
