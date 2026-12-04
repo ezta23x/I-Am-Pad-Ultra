@@ -13,6 +13,7 @@ import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.wrap.DexMethod
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 private val IGNORED_AUX_PROCESS_PREFIXES = listOf(
@@ -28,14 +29,15 @@ private val IGNORED_AUX_PROCESS_PREFIXES = listOf(
 
 internal fun isIgnoredAuxProcess(processName: String?): Boolean {
     if (processName.isNullOrBlank() || !processName.contains(':')) return false
-    val suffix = processName.substringAfter(':').lowercase()
-    return IGNORED_AUX_PROCESS_PREFIXES.any { suffix == it || suffix.startsWith(it) }
+    val suffix = processName.substringAfter(':').lowercase(Locale.ROOT)
+    return IGNORED_AUX_PROCESS_PREFIXES.any { suffix.startsWith(it) }
 }
 
 internal fun findMethodInHierarchy(
     clazz: Class<*>?,
     name: String,
-    vararg paramTypes: Class<*>,
+    paramTypes: Array<Class<*>>? = null,
+    allowStatic: Boolean = false,
 ): Method? {
     var current: Class<*>? = clazz
     while (current != null && current != Any::class.java) {
@@ -43,10 +45,10 @@ internal fun findMethodInHierarchy(
             current.declaredMethods.firstOrNull { method ->
                 method.name == name &&
                     !Modifier.isAbstract(method.modifiers) &&
-                    !Modifier.isStatic(method.modifiers) &&
+                    (allowStatic || !Modifier.isStatic(method.modifiers)) &&
                     !method.isSynthetic &&
                     !method.isBridge &&
-                    (paramTypes.isEmpty() || method.parameterTypes.contentEquals(paramTypes))
+                    (paramTypes == null || method.parameterTypes.contentEquals(paramTypes))
             }
         }.getOrNull()
         if (match != null) {
@@ -62,13 +64,15 @@ internal fun findTinkerAttachMethod(tinkerApplicationClass: Class<*>?): Method? 
     findMethodInHierarchy(
         tinkerApplicationClass,
         "onBaseContextAttached",
-        Context::class.java,
-        Long::class.javaPrimitiveType!!,
-        Long::class.javaPrimitiveType!!,
+        arrayOf(
+            Context::class.java,
+            Long::class.javaPrimitiveType!!,
+            Long::class.javaPrimitiveType!!,
+        ),
     ) ?: findMethodInHierarchy(
         tinkerApplicationClass,
         "onBaseContextAttached",
-        Context::class.java,
+        arrayOf(Context::class.java),
     ) ?: findMethodInHierarchy(
         tinkerApplicationClass,
         "onBaseContextAttached",
@@ -88,8 +92,8 @@ internal fun XposedModule.afterApplicationAttach(
         }
     }
 
-    val activeApp = ZygiskRuntimeInfo.currentApplicationOnCreate?.get()
-    if (activeApp != null) {
+    val activeApp = ZygiskRuntimeInfo.currentApplicationOnCreate.get()?.get()
+    if (activeApp != null && activeApp.classLoader === hostClassLoader) {
         actionWrapper(activeApp)
         return
     }

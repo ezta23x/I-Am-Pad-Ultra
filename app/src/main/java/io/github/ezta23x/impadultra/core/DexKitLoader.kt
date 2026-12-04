@@ -14,8 +14,7 @@ internal object ZygiskRuntimeInfo {
     @Volatile
     var dexKitRegistered: Boolean = false
 
-    @Volatile
-    var currentApplicationOnCreate: WeakReference<Application>? = null
+    val currentApplicationOnCreate: ThreadLocal<WeakReference<Application>?> = ThreadLocal()
 }
 
 /**

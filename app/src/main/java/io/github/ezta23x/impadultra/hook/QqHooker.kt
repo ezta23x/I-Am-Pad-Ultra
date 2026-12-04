@@ -360,6 +360,9 @@ internal class QqHooker : AppHooker {
             module.log(Log.INFO, TAG, "QQ zero-hook COW active ($modeLabel, ${processName ?: "unknown"})")
             return null
         }
+        // Intentionally pass cow.vivoOk (not vivoRuntimeOk): if native COW already flipped
+        // ro.vivo.device.type but FtDeviceInfo still returns "phone", only FtDeviceInfo needs
+        // Java hooking and SystemProperties does not need redundant hooks.
         return needsSystemPropertiesHook(
             Build.BRAND,
             Build.MANUFACTURER,

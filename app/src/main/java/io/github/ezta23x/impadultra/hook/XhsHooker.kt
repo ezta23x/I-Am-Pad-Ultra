@@ -11,6 +11,7 @@ import io.github.ezta23x.impadultra.core.hookAllToReturn
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import java.lang.reflect.Modifier
 
 internal class XhsHooker : AppHooker {
 
@@ -59,33 +60,40 @@ internal class XhsHooker : AppHooker {
     }
 
     internal fun installHooksForClass(module: XposedModule, clazz: Class<*>) {
+        val isHookable: (java.lang.reflect.Method) -> Boolean = { method ->
+            !Modifier.isAbstract(method.modifiers) && !method.isBridge && !method.isSynthetic
+        }
         clazz.resolve().run {
             val deviceTypeMethods = runCatching {
                 method {
                     name("getDeviceType")
                     emptyParameters()
                     returnType(String::class)
-                }.map { it.self }
+                }.map { it.self }.filter(isHookable)
             }.getOrDefault(emptyList())
             val savedDeviceTypeMethods = runCatching {
                 method {
                     name("getSavedDeviceType")
                     emptyParameters()
                     returnType(String::class)
-                }.map { it.self }
+                }.map { it.self }.filter(isHookable)
             }.getOrDefault(emptyList())
             val predictPadMethods = runCatching {
                 method {
                     name("predictPad")
                     emptyParameters()
-                    returnType(Boolean::class)
-                }.map { it.self }
+                }.map { it.self }.filter {
+                    isHookable(it) && (
+                        it.returnType == Boolean::class.javaPrimitiveType ||
+                            it.returnType == Boolean::class.javaObjectType
+                        )
+                }
             }.getOrDefault(emptyList())
             val updateCloudMethods = runCatching {
                 method {
                     name("updateCloudDeviceType")
                     parameters(String::class)
-                }.map { it.self }
+                }.map { it.self }.filter(isHookable)
             }.getOrDefault(emptyList())
 
             module.hookAllToReturn(deviceTypeMethods, PAD_DEVICE_TYPE, protective = true)

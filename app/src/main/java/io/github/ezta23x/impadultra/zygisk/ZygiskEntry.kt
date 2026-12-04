@@ -130,7 +130,8 @@ object ZygiskEntry {
                         object : IHookBridge.IMemberHookCallback {
                             override fun beforeHookedMember(param: IHookBridge.IMemberHookParam) {
                                 val app = param.args.getOrNull(0) as? Application ?: return
-                                ZygiskRuntimeInfo.currentApplicationOnCreate = WeakReference(app)
+                                val prev = ZygiskRuntimeInfo.currentApplicationOnCreate.get()
+                                ZygiskRuntimeInfo.currentApplicationOnCreate.set(WeakReference(app))
                                 try {
                                     activateOnce(
                                         embedded = embedded,
@@ -140,7 +141,11 @@ object ZygiskEntry {
                                         processName = processName,
                                     )
                                 } finally {
-                                    ZygiskRuntimeInfo.currentApplicationOnCreate = null
+                                    if (prev == null) {
+                                        ZygiskRuntimeInfo.currentApplicationOnCreate.remove()
+                                    } else {
+                                        ZygiskRuntimeInfo.currentApplicationOnCreate.set(prev)
+                                    }
                                 }
                             }
 

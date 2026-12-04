@@ -47,7 +47,8 @@ internal class DexMethodCache private constructor(
 
         private fun processLockFor(file: File?): Any {
             if (file == null) return Any()
-            val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+            val lockTarget = file.parentFile?.let { File(it, LOCK_FILE_NAME) } ?: file
+            val key = runCatching { lockTarget.canonicalPath }.getOrDefault(lockTarget.absolutePath)
             return processLocks.computeIfAbsent(key) { Any() }
         }
 
@@ -79,7 +80,6 @@ internal class DexMethodCache private constructor(
 
                 if (removeMethodCache) {
                     File(codeCache, CACHE_FILE_NAME).takeIf { it.exists() }?.delete()
-                    File(codeCache, LOCK_FILE_NAME).takeIf { it.exists() }?.delete()
                 }
                 codeCache.listFiles()?.forEach { file ->
                     if (file.name.startsWith(".oat_rt_")) {
@@ -541,7 +541,11 @@ internal class DexMethodCache private constructor(
     private inline fun withBestEffortFileLock(parent: File?, block: () -> Unit) {
         val lockFile = parent?.let { File(it, LOCK_FILE_NAME) }
         val raf = lockFile?.let { runCatching { RandomAccessFile(it, "rw") }.getOrNull() }
-        val fileLock = raf?.let { runCatching { it.channel.lock() }.getOrNull() }
+        val fileLock = raf?.let {
+            runCatching { it.channel.lock() }.onFailure { err ->
+                logger(Log.DEBUG, TAG, "Cache file lock unavailable, falling back to unlocked write: ${err.message}")
+            }.getOrNull()
+        }
         try {
             block()
         } finally {

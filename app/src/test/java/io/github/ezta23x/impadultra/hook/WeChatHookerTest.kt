@@ -200,14 +200,29 @@ class WeChatHookerTest {
         val inherited = io.github.ezta23x.impadultra.core.findMethodInHierarchy(
             SubFixture::class.java,
             "onBaseContextAttached",
-            String::class.java,
+            arrayOf(String::class.java),
         )
         assertTrue(inherited != null && inherited.declaringClass == BaseFixture::class.java)
         assertTrue(
             io.github.ezta23x.impadultra.core.findMethodInHierarchy(
                 SubFixture::class.java,
+                "onBaseContextAttached",
+                emptyArray(),
+            ) == null,
+        )
+        assertTrue(
+            io.github.ezta23x.impadultra.core.findMethodInHierarchy(
+                SubFixture::class.java,
                 "staticHelper",
             ) == null,
+        )
+        assertTrue(
+            io.github.ezta23x.impadultra.core.findMethodInHierarchy(
+                SubFixture::class.java,
+                "staticHelper",
+                emptyArray(),
+                allowStatic = true,
+            ) != null,
         )
         assertTrue(
             io.github.ezta23x.impadultra.core.findMethodInHierarchy(

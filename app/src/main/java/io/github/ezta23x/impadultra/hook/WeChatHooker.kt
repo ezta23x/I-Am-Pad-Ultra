@@ -431,9 +431,9 @@ internal class WeChatHooker : AppHooker {
             }
         }
 
-        val activeApp = ZygiskRuntimeInfo.currentApplicationOnCreate?.get()
-        if (activeApp != null) {
-            tryRun(activeApp, activeApp.classLoader, false)
+        val activeApp = ZygiskRuntimeInfo.currentApplicationOnCreate.get()?.get()
+        if (activeApp != null && activeApp.classLoader === hostClassLoader) {
+            tryRun(activeApp, hostClassLoader, false)
             return
         }
 
@@ -487,7 +487,7 @@ internal class WeChatHooker : AppHooker {
             val appLikeAttach = findMethodInHierarchy(
                 defaultAppLikeClass,
                 "onBaseContextAttached",
-                Context::class.java,
+                arrayOf(Context::class.java),
             )
             if (appLikeAttach != null) {
                 runCatching {
