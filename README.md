@@ -103,7 +103,7 @@ Zygisk 原生模块架构与编译打包步骤见 [impad-zygisk/README.md](https
 
 ## 致谢与许可
 
-参考与致谢：[Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad)、[SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad)、[NKU100/ImPad](https://github.com/NKU100/ImPad)、[roro2239/TabletHook](https://github.com/roro2239/TabletHook)。
+参考与致谢：[Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad)、[SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad)、[NKU100/ImPad](https://github.com/NKU100/ImPad)、[roro2239/TabletHook](https://github.com/roro2239/TabletHook)、[rkdawn/SimPad](https://github.com/rkdawn/SimPad)。
 
 本项目的重构、逆向分析与适配优化借助了 Vibe Coding 辅助开发。
 
