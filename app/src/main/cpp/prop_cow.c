@@ -289,10 +289,14 @@ static cow_result_t override_property_cow(
         }
     }
 
+    uint32_t *serial_mut = (uint32_t *)pi_addr;
+    __atomic_store_n(serial_mut, old_serial | 1u, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+
     uint8_t *val_mut = (uint8_t *)(pi_addr + 4);
     memcpy(val_mut, new_value, new_len);
     memset(val_mut + new_len, 0, IMPAD_PROP_VALUE_MAX - new_len);
-    __atomic_store_n((uint32_t *)pi_addr, new_serial, __ATOMIC_RELEASE);
+    __atomic_store_n(serial_mut, new_serial, __ATOMIC_RELEASE);
 
     if (mprotect((void *)vma.start, (size_t)vma_len, PROT_READ) != 0) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "mprotect RO failed for %s: %d", vma.path, errno);

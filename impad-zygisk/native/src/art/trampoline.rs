@@ -87,7 +87,7 @@ impl TrampolinePool {
         // SAFETY: we write through writable alias, execute through executable alias
         unsafe {
             write_trampoline(w, bridge_art_method, entry_point_offset);
-            flush_icache(exec, exec.add(TRAMPOLINE_STRIDE));
+            flush_icache(w, exec, TRAMPOLINE_STRIDE);
         }
         exec
     }
@@ -141,25 +141,27 @@ unsafe fn write_trampoline(dst: *mut u8, bridge_art_method: usize, ep_offset: us
 unsafe fn write_trampoline(_dst: *mut u8, _bridge: usize, _ep: usize) {}
 
 #[cfg(target_arch = "aarch64")]
-unsafe fn flush_icache(start: *const u8, end: *const u8) {
+unsafe fn flush_icache(write_start: *const u8, exec_start: *const u8, len: usize) {
     use core::arch::asm;
 
-    let start = start as usize;
-    let end = end as usize;
-    if start >= end {
+    if len == 0 {
         return;
     }
+    let w_start = write_start as usize;
+    let w_end = w_start + len;
+    let e_start = exec_start as usize;
+    let e_end = e_start + len;
 
     let ctr: usize;
     unsafe {
         asm!("mrs {ctr}, ctr_el0", ctr = out(reg) ctr, options(nomem, nostack, preserves_flags));
     }
 
-    // Clean data-cache lines to the point of unification when IDC is absent.
+    // Clean D-cache on the writable alias that received stores when IDC is absent.
     if ctr & (1 << 28) == 0 {
         let line_size = 4usize << ((ctr >> 16) & 0xf);
-        let mut cursor = start & !(line_size - 1);
-        while cursor < end {
+        let mut cursor = w_start & !(line_size - 1);
+        while cursor < w_end {
             unsafe {
                 asm!("dc cvau, {addr}", addr = in(reg) cursor, options(nostack, preserves_flags));
             }
@@ -170,11 +172,11 @@ unsafe fn flush_icache(start: *const u8, end: *const u8) {
         asm!("dsb ish", options(nostack, preserves_flags));
     }
 
-    // Invalidate instruction-cache lines to the point of unification when DIC is absent.
+    // Invalidate I-cache on the executable alias when DIC is absent.
     if ctr & (1 << 29) == 0 {
         let line_size = 4usize << (ctr & 0xf);
-        let mut cursor = start & !(line_size - 1);
-        while cursor < end {
+        let mut cursor = e_start & !(line_size - 1);
+        while cursor < e_end {
             unsafe {
                 asm!("ic ivau, {addr}", addr = in(reg) cursor, options(nostack, preserves_flags));
             }
@@ -187,20 +189,29 @@ unsafe fn flush_icache(start: *const u8, end: *const u8) {
 }
 
 #[cfg(target_arch = "arm")]
-unsafe fn flush_icache(start: *const u8, end: *const u8) {
+unsafe fn flush_icache(write_start: *const u8, exec_start: *const u8, len: usize) {
     const ARM_NR_CACHEFLUSH: libc::c_long = 0x0f0002;
+    if len == 0 {
+        return;
+    }
     unsafe {
         libc::syscall(
             ARM_NR_CACHEFLUSH,
-            start as libc::c_ulong,
-            end as libc::c_ulong,
+            write_start as libc::c_ulong,
+            write_start.add(len) as libc::c_ulong,
+            0 as libc::c_ulong,
+        );
+        libc::syscall(
+            ARM_NR_CACHEFLUSH,
+            exec_start as libc::c_ulong,
+            exec_start.add(len) as libc::c_ulong,
             0 as libc::c_ulong,
         );
     }
 }
 
 #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
-unsafe fn flush_icache(_start: *const u8, _end: *const u8) {}
+unsafe fn flush_icache(_write_start: *const u8, _exec_start: *const u8, _len: usize) {}
 
 #[cfg(test)]
 mod tests {

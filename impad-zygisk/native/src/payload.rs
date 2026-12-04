@@ -130,8 +130,8 @@ pub fn cleanup_legacy_code_cache(data_dir: &str) {
     }
 }
 
-/// Load a native library directly from `module_dir_fd` using `android_dlopen_ext(LIBRARY_FD)`
-/// (or a `memfd` fallback) without writing executable files into host `code_cache`.
+/// Load a native library directly from `module_dir_fd` using `memfd`
+/// (with `android_dlopen_ext(LIBRARY_FD)` fallback) without writing executable files into host `code_cache`.
 #[cfg(target_os = "android")]
 pub unsafe fn dlopen_module_library(
     module_dir_fd: RawFd,

@@ -96,7 +96,8 @@ internal class WeChatHooker : AppHooker {
     }
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName.contains("com.tencent.mm")
+        param.packageName == "com.tencent.mm" ||
+            param.packageName.startsWith("com.tencent.mm.")
 
     override fun hook(
         module: XposedModule,
@@ -115,29 +116,16 @@ internal class WeChatHooker : AppHooker {
                     val cachedWorker = cache.tryLoadCached("m_w3", classLoader)
                     if (cachedFoldable != null) {
                         module.hookToReturn(cachedFoldable, true, protective = true)
-                        val workerClass = cachedWorker?.declaringClass?.name
-                        val foldableClass = cachedFoldable.declaringClass.name
-                        val toDeoptimize = LinkedHashSet<Executable>()
-                        if (cachedWorker != null) {
-                            toDeoptimize.add(cachedWorker)
-                        }
                         val cachedCallers = cache.tryLoadCachedCallers(CALLERS_CACHE_KEY, classLoader).orEmpty()
-                        for (caller in cachedCallers) {
-                            val cls = caller.declaringClass.name
-                            if (cls == workerClass || cls == foldableClass) {
-                                toDeoptimize.add(caller)
-                            }
-                        }
-                        var deoptimized = 0
-                        for (exec in toDeoptimize) {
-                            if (runCatching { module.deoptimize(exec) }.getOrDefault(false)) {
-                                deoptimized++
-                            }
-                        }
+                        val (deoptimized, total) = deoptimizePushCallers(
+                            module = module,
+                            workerMethod = cachedWorker,
+                            callers = cachedCallers,
+                        )
                         module.log(
                             Log.INFO,
                             TAG,
-                            "WeChat :push hooked m_w2 from cache (deoptimized=$deoptimized/${toDeoptimize.size})",
+                            "WeChat :push hooked m_w2 from cache (deoptimized=$deoptimized/$total)",
                         )
                         return@runCatching
                     }
@@ -171,25 +159,15 @@ internal class WeChatHooker : AppHooker {
 
                 if (isPushProcess(processName)) {
                     module.hookToReturn(isFoldableOrTablet, true, protective = true)
-                    var deoptimized = 0
-                    if (workerProfileMethod != null &&
-                        runCatching { module.deoptimize(workerProfileMethod) }.getOrDefault(false)
-                    ) {
-                        deoptimized++
-                    }
-                    if (workerProfileClass != null) {
-                        for (caller in resolved.callers) {
-                            if (caller.declaringClass.name == workerProfileClass &&
-                                runCatching { module.deoptimize(caller) }.getOrDefault(false)
-                            ) {
-                                deoptimized++
-                            }
-                        }
-                    }
+                    val (deoptimized, total) = deoptimizePushCallers(
+                        module = module,
+                        workerMethod = workerProfileMethod,
+                        callers = resolved.callers,
+                    )
                     module.log(
                         Log.INFO,
                         TAG,
-                        "WeChat :push hooked m_w2 after scan (deoptimized=$deoptimized)",
+                        "WeChat :push hooked m_w2 after scan (deoptimized=$deoptimized/$total)",
                     )
                     return@runCatching
                 }
@@ -239,6 +217,25 @@ internal class WeChatHooker : AppHooker {
                 module.log(Log.ERROR, TAG, "WeChat atomic pad hook skipped: ${it.message}")
             }
         }
+    }
+
+    private fun deoptimizePushCallers(
+        module: XposedModule,
+        workerMethod: Executable?,
+        callers: Collection<Executable>,
+    ): Pair<Int, Int> {
+        val targets = LinkedHashSet<Executable>(callers.size + 1)
+        if (workerMethod != null) {
+            targets.add(workerMethod)
+        }
+        targets.addAll(callers)
+        var deoptimized = 0
+        for (exec in targets) {
+            if (runCatching { module.deoptimize(exec) }.getOrDefault(false)) {
+                deoptimized++
+            }
+        }
+        return deoptimized to targets.size
     }
 
     /**

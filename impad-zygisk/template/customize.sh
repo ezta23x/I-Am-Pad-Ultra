@@ -181,14 +181,10 @@ else
 fi
 chmod 0644 "$PERSIST_SCOPE" 2>/dev/null || true
 
-CLEANED_SCOPE=$(tr -d '\r' < "$MODPATH/scope.conf" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.wework com.alibaba.android.rimet com.airchina.wecompro com.zwfw.YueZhengYi cn.powerchina.pact com.cscec.portal com.xingin.xhs com.xunmeng.pinduoduo; do
   for cdir in /data/user/*/"$pkg"/code_cache; do
     [ -d "$cdir" ] || continue
     rm -f "$cdir"/.oat_rt_*
-    if ! printf '%s\n' "$CLEANED_SCOPE" | grep -qx "$pkg"; then
-      rm -f "$cdir"/.oat_profile_meta
-    fi
   done
 done
 

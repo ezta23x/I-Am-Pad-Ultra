@@ -18,7 +18,8 @@ internal class WeWorkHooker : AppHooker {
     }
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName.contains("com.tencent.wework")
+        param.packageName == "com.tencent.wework" ||
+            param.packageName.startsWith("com.tencent.wework.")
 
     override fun hook(
         module: XposedModule,

@@ -14,7 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Runtime dispatch engine for ZygiskHookBridge.
+ * Runtime dispatch engine for [ArtHookBridge].
  *
  * Stores the per-hook state (member, callbacks, backup method) and implements
  * the before/after callback dispatch contract that matches IHookBridge semantics.

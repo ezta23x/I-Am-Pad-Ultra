@@ -215,7 +215,7 @@ impl ElfFile {
         None
     }
 
-    fn scan_symtab(&self, sym_sh: &Shdr, str_sh: &Shdr, target: &str) -> Option<usize> {
+    fn scan_symtab(&self, sym_sh: &Shdr, str_sh: &Shdr, target: &str, prefix: bool) -> Option<usize> {
         let sym_base = unsafe { self.base.add(sym_sh.sh_offset as usize) };
         let str_base = unsafe { self.base.add(str_sh.sh_offset as usize) };
         let count = sym_sh.sh_size as usize / std::mem::size_of::<Sym>();
@@ -229,15 +229,25 @@ impl ElfFile {
                     .to_str()
                     .unwrap_or("")
             };
-            if name == target || name.starts_with(target) {
+            let matched = if prefix {
+                name.starts_with(target)
+            } else {
+                name == target
+            };
+            if matched {
                 return Some(sym.st_value as usize);
             }
         }
         None
     }
 
-    /// Scan .dynsym then .symtab for `sym_name`. Returns value (offset from base) if found.
+    /// Scan `.dynsym` then `.symtab` for exact `sym_name`. Returns value (offset from base) if found.
     pub fn find_symbol(&self, sym_name: &str) -> Option<usize> {
+        self.find_symbol_with_prefix(sym_name, false)
+    }
+
+    /// Scan `.dynsym` then `.symtab` for `sym_name` (exact or prefix match).
+    pub fn find_symbol_with_prefix(&self, sym_name: &str, prefix: bool) -> Option<usize> {
         let e = self.ehdr();
         let mut dynsym_sh: Option<&Shdr> = None;
         let mut symtab_sh: Option<&Shdr> = None;
@@ -258,47 +268,14 @@ impl ElfFile {
             }
         }
         if let (Some(ds), Some(dss)) = (dynsym_sh, dynsym_str)
-            && let Some(off) = self.scan_symtab(ds, dss, sym_name)
+            && let Some(off) = self.scan_symtab(ds, dss, sym_name, prefix)
         {
             return Some(off);
         }
         if let (Some(ss), Some(sss)) = (symtab_sh, symtab_str)
-            && let Some(off) = self.scan_symtab(ss, sss, sym_name)
+            && let Some(off) = self.scan_symtab(ss, sss, sym_name, prefix)
         {
             return Some(off);
-        }
-        None
-    }
-
-    /// Prefix-matching variant of find_symbol, used by resolve_art_symbol.
-    pub fn find_symbol_with_prefix(&self, sym_name: &str, prefix: bool) -> Option<usize> {
-        if !prefix {
-            return self.find_symbol(sym_name);
-        }
-        let e = self.ehdr();
-        for i in 0..e.e_shnum {
-            let sh = self.shdr(i)?;
-            if sh.sh_type != SHT_DYNSYM && sh.sh_type != SHT_SYMTAB {
-                continue;
-            }
-            let str_sh = self.shdr(sh.sh_link as u16)?;
-            let sym_base = unsafe { self.base.add(sh.sh_offset as usize) };
-            let str_base = unsafe { self.base.add(str_sh.sh_offset as usize) };
-            let count = sh.sh_size as usize / std::mem::size_of::<Sym>();
-            for j in 0..count {
-                let sym = unsafe { &*(sym_base.add(j * std::mem::size_of::<Sym>()) as *const Sym) };
-                if sym.st_value == 0 {
-                    continue;
-                }
-                let name = unsafe {
-                    CStr::from_ptr(str_base.add(sym.st_name as usize) as *const c_char)
-                        .to_str()
-                        .unwrap_or("")
-                };
-                if name.starts_with(sym_name) {
-                    return Some(sym.st_value as usize);
-                }
-            }
         }
         None
     }
@@ -409,9 +386,9 @@ pub fn decompress_xz(input: &[u8]) -> Option<Vec<u8>> {
 
 /// Find a symbol in an ELF file, falling back to .gnu_debugdata if needed.
 /// Returns the symbol value (offset from ELF load base, not file base).
-pub fn find_symbol_in_file(path: &str, sym_name: &str) -> Option<usize> {
+pub fn find_symbol_in_file(path: &str, sym_name: &str, prefix: bool) -> Option<usize> {
     let elf = ElfFile::open(path)?;
-    if let Some(off) = elf.find_symbol(sym_name) {
+    if let Some(off) = elf.find_symbol_with_prefix(sym_name, prefix) {
         return Some(off);
     }
     // Try .gnu_debugdata (XZ-compressed mini ELF)
@@ -420,7 +397,7 @@ pub fn find_symbol_in_file(path: &str, sym_name: &str) -> Option<usize> {
     let decompressed = decompress_xz(compressed)?;
     // Parse the decompressed mini ELF without munmap (borrowed slice)
     let mini = ElfFile::from_slice(&decompressed)?;
-    mini.find_symbol(sym_name)
+    mini.find_symbol_with_prefix(sym_name, prefix)
 }
 
 /// Resolve an ART symbol: try dlsym(RTLD_DEFAULT), scan ELF file, then try fallback paths.

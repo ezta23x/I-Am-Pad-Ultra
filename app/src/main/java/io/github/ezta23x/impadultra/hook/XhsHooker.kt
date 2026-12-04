@@ -5,7 +5,6 @@ import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClassOrNull
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
-import io.github.ezta23x.impadultra.core.DeviceSpoofer
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hookAllToReturn
 import io.github.libxposed.api.XposedModule
@@ -17,12 +16,13 @@ internal class XhsHooker : AppHooker {
 
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.XHS"
-        private const val TARGET_MODEL = DeviceSpoofer.DEFAULT_TABLET_MODEL
+        private const val TARGET_MODEL = "25097RP43C"
         private const val DEVICE_INFO_CONTAINER = "com.xingin.adaptation.device.DeviceInfoContainer"
     }
 
     override fun matches(param: XposedModuleInterface.PackageReadyParam): Boolean =
-        param.packageName.contains("com.xingin.xhs")
+        param.packageName == "com.xingin.xhs" ||
+            param.packageName.startsWith("com.xingin.xhs.")
 
     override fun hook(
         module: XposedModule,

@@ -387,7 +387,9 @@
       btn.disabled = true;
       try {
         const enabledPkgs = APPS.map((a) => a.pkg).filter((p) => selectedSet.has(p) && ALLOWED_SET.has(p));
-        const disabledPkgs = APPS.map((a) => a.pkg).filter((p) => !selectedSet.has(p) && ALLOWED_SET.has(p));
+        const newlyDisabledPkgs = APPS.map((a) => a.pkg).filter(
+          (p) => savedBaselineSet.has(p) && !selectedSet.has(p) && ALLOWED_SET.has(p)
+        );
         const changedPkgs = APPS.map((a) => a.pkg).filter(
           (p) => selectedSet.has(p) !== savedBaselineSet.has(p)
         );
@@ -424,8 +426,8 @@
           'done',
         ];
 
-        if (disabledPkgs.length > 0) {
-          lines.push("for pkg in " + disabledPkgs.join(" ") + "; do");
+        if (newlyDisabledPkgs.length > 0) {
+          lines.push("for pkg in " + newlyDisabledPkgs.join(" ") + "; do");
           lines.push('  for cdir in /data/user/*/"$pkg"/code_cache; do');
           lines.push('    [ -d "$cdir" ] && rm -f "$cdir"/.oat_profile_meta');
           lines.push("  done");
@@ -434,7 +436,7 @@
 
         if (changedPkgs.length > 0) {
           lines.push("for pkg in " + changedPkgs.join(" ") + "; do");
-          lines.push('  am force-stop "$pkg" >/dev/null 2>&1 || true');
+          lines.push('  am force-stop --user all "$pkg" >/dev/null 2>&1 || am force-stop "$pkg" >/dev/null 2>&1 || true');
           lines.push("done");
         }
 

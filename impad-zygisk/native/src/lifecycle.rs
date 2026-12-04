@@ -288,6 +288,16 @@ unsafe fn read_system_prop(name: &CStr) -> String {
     String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
+struct OwnedFd(RawFd);
+
+impl Drop for OwnedFd {
+    fn drop(&mut self) {
+        if self.0 >= 0 {
+            unsafe { libc::close(self.0) };
+        }
+    }
+}
+
 // ── Lifecycle callbacks ───────────────────────────────────────────────────────
 
 pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpecializeArgs) {
@@ -314,8 +324,10 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
 
-    // Borrowed directory fd managed by Zygisk for the duration of preAppSpecialize only.
-    let raw_mod_fd = (*module.api).get_module_dir();
+    // Owned directory fd received via Zygisk IPC; close on all exit paths so
+    // /data/adb/modules/impad_ultra_zygisk never leaks into /proc/self/fd.
+    let mod_dir = OwnedFd((*module.api).get_module_dir());
+    let raw_mod_fd = mod_dir.0;
     if raw_mod_fd < 0 {
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;

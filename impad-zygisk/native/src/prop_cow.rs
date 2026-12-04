@@ -245,6 +245,9 @@ mod android_impl {
             return CowOverrideResult::Failed;
         }
 
+        (*serial_ptr).store(old_serial | 1, Ordering::Release);
+        std::sync::atomic::fence(Ordering::SeqCst);
+
         let val_slice = std::slice::from_raw_parts_mut((pi as *mut u8).add(4), PROP_VALUE_MAX);
         val_slice[..new_value.len()].copy_from_slice(new_value.as_bytes());
         val_slice[new_value.len()..].fill(0);

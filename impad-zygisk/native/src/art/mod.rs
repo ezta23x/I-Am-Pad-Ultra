@@ -525,6 +525,7 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
         if let Some(off) = find_symbol_in_file(
             &art.path,
             "_ZN3artL18DexFile_setTrustedEP7_JNIEnvP7_jclassP8_jobject",
+            true,
         ) {
             set_trusted = art.base + off;
             logi!("Zygisk: DexFile_setTrusted resolved from .gnu_debugdata");
@@ -608,7 +609,7 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
 
     let mut quick_to_interp = resolve("art_quick_to_interpreter_bridge", false);
     if quick_to_interp == 0
-        && let Some(off) = find_symbol_in_file(&art.path, "art_quick_to_interpreter_bridge")
+        && let Some(off) = find_symbol_in_file(&art.path, "art_quick_to_interpreter_bridge", false)
     {
         quick_to_interp = art.base + off;
     }
@@ -871,21 +872,10 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
     true
 }
 
-/// Toggle Runtime debug state around DexFile_setTrusted for OEM compatibility.
-/// Probes debug_state_ offset using a scratch buffer, then writes 2/0 directly to memory.
+/// Temporarily enable Runtime debug state around DexFile_setTrusted and restore the previous state.
 static G_DEBUG_STATE_OFFSET: AtomicUsize = AtomicUsize::new(usize::MAX);
 
-unsafe fn set_trust_debug_state(enabled: bool) {
-    let instance_ptr = G_RUNTIME_INSTANCE.load(Ordering::Relaxed);
-    if instance_ptr == 0 {
-        return;
-    }
-    let runtime = *(instance_ptr as *const *mut std::ffi::c_void);
-    if runtime.is_null() {
-        return;
-    }
-
-    // Probe debug_state_ offset once, cache result
+unsafe fn resolve_debug_state_offset() -> usize {
     let mut offset = G_DEBUG_STATE_OFFSET.load(Ordering::Relaxed);
     if offset == usize::MAX {
         let set_dbg = G_SET_RUNTIME_DEBUG_STATE.load(Ordering::Relaxed);
@@ -894,7 +884,7 @@ unsafe fn set_trust_debug_state(enabled: bool) {
             let mut scratch = [0u8; 4096];
             let f: unsafe extern "C" fn(*mut u8, libc::c_int) = std::mem::transmute(set_dbg);
             f(scratch.as_mut_ptr(), 1);
-            offset = usize::MAX; // not found
+            offset = 0;
             let mut i = 1usize;
             while i + 4 <= scratch.len() {
                 let mut v = 0u32;
@@ -914,24 +904,70 @@ unsafe fn set_trust_debug_state(enabled: bool) {
         }
         G_DEBUG_STATE_OFFSET.store(offset, Ordering::Relaxed);
     }
+    offset
+}
 
-    // Write debug_state_ directly (enabled=2, disabled=0)
-    if offset != usize::MAX && offset != 0 {
-        let state: u32 = if enabled { 2 } else { 0 };
-        let ptr = (runtime as *mut u8).add(offset) as *mut u32;
-        ptr.write_volatile(state);
+unsafe fn enter_trust_debug_state() -> Option<u32> {
+    let instance_ptr = G_RUNTIME_INSTANCE.load(Ordering::Relaxed);
+    if instance_ptr == 0 {
+        return None;
+    }
+    let runtime = *(instance_ptr as *const *mut std::ffi::c_void);
+    if runtime.is_null() {
+        return None;
     }
 
-    // SetJavaDebuggable
-    let set_dbgbl = G_SET_JAVA_DEBUGGABLE.load(Ordering::Relaxed);
-    if set_dbgbl != 0 {
-        let f: unsafe extern "C" fn(*mut std::ffi::c_void, bool) = std::mem::transmute(set_dbgbl);
-        f(runtime, enabled);
+    let offset = resolve_debug_state_offset();
+    let prev_state = if offset != 0 {
+        let ptr = (runtime as *mut u8).add(offset) as *mut u32;
+        let prev = ptr.read_volatile();
+        if prev == 0 {
+            ptr.write_volatile(2);
+        }
+        Some(prev)
+    } else {
+        None
+    };
+
+    if prev_state.is_none() || prev_state == Some(0) {
+        let set_dbgbl = G_SET_JAVA_DEBUGGABLE.load(Ordering::Relaxed);
+        if set_dbgbl != 0 {
+            let f: unsafe extern "C" fn(*mut std::ffi::c_void, bool) = std::mem::transmute(set_dbgbl);
+            f(runtime, true);
+        }
+    }
+    prev_state
+}
+
+unsafe fn exit_trust_debug_state(prev_state: Option<u32>) {
+    let instance_ptr = G_RUNTIME_INSTANCE.load(Ordering::Relaxed);
+    if instance_ptr == 0 {
+        return;
+    }
+    let runtime = *(instance_ptr as *const *mut std::ffi::c_void);
+    if runtime.is_null() {
+        return;
+    }
+
+    if let Some(prev) = prev_state {
+        let offset = G_DEBUG_STATE_OFFSET.load(Ordering::Relaxed);
+        if offset != usize::MAX && offset != 0 {
+            let ptr = (runtime as *mut u8).add(offset) as *mut u32;
+            ptr.write_volatile(prev);
+        }
+    }
+
+    if prev_state.is_none() || prev_state == Some(0) {
+        let set_dbgbl = G_SET_JAVA_DEBUGGABLE.load(Ordering::Relaxed);
+        if set_dbgbl != 0 {
+            let f: unsafe extern "C" fn(*mut std::ffi::c_void, bool) = std::mem::transmute(set_dbgbl);
+            f(runtime, false);
+        }
     }
 }
 
 /// Trust a DexFile via mCookie + DexFile_setTrusted (or JNI fallback).
-/// Wraps the call in set_trust_debug_state for OEM compatibility.
+/// Wraps the call in enter_trust_debug_state/exit_trust_debug_state for OEM compatibility.
 pub fn trust_dex_file(env: *mut RawJNIEnv, dex_file: jobject) -> bool {
     if !is_initialized() || env.is_null() || dex_file.is_null() || !has_dex_file_trust_backend() {
         return false;
@@ -969,7 +1005,7 @@ pub fn trust_dex_file(env: *mut RawJNIEnv, dex_file: jobject) -> bool {
             return false;
         }
         // Call DexFile_setTrusted with debug state toggle
-        set_trust_debug_state(true);
+        let prev_debug_state = enter_trust_debug_state();
         let sym_fn = G_SET_DEX_FILE_TRUSTED.load(Ordering::Relaxed);
         if sym_fn != 0 {
             type SetTrustedFn = unsafe extern "C" fn(*mut RawJNIEnv, jclass, jobject);
@@ -979,7 +1015,7 @@ pub fn trust_dex_file(env: *mut RawJNIEnv, dex_file: jobject) -> bool {
             let mid = G_SET_DEX_FILE_TRUSTED_METHOD.load(Ordering::Relaxed) as jmethodID;
             ((*fns).v1_6.CallStaticVoidMethod)(env, dex_cls, mid, cookie);
         }
-        set_trust_debug_state(false);
+        exit_trust_debug_state(prev_debug_state);
         let ok = ((*fns).v1_6.ExceptionCheck)(env) == JNI_FALSE;
         if !ok {
             loge!("Zygisk: DexFile.setTrusted exception");

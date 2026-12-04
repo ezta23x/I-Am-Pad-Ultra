@@ -12,11 +12,13 @@ import io.github.ezta23x.impadultra.hook.WeWorkHooker
 import io.github.ezta23x.impadultra.hook.XhsHooker
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import java.util.concurrent.ConcurrentHashMap
 
 class HookEntrance : XposedModule() {
 
     @Volatile
     private var moduleProcessName: String? = null
+    private val activatedHookers: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     // Keep WeWorkHooker before CustomWeWorkHooker so standard com.tencent.wework
     // does not get routed to CustomWeWorkHooker.
@@ -36,10 +38,17 @@ class HookEntrance : XposedModule() {
     }
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
+        if (!param.isFirstPackage) {
+            return
+        }
         if (runCatching { Process.isIsolated() }.getOrDefault(false)) {
             return
         }
+        val hooker = hookers.firstOrNull { it.matches(param) } ?: return
+        if (!activatedHookers.add(hooker.name)) {
+            return
+        }
         val processName = ProcessResolver.resolve(moduleProcessName)
-        hookers.firstOrNull { it.matches(param) }?.hook(this, param, processName)
+        hooker.hook(this, param, processName)
     }
 }
