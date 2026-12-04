@@ -393,7 +393,6 @@ internal class WeChatHooker : AppHooker {
                 .firstOrNull()
                 ?.self
             if (tinkerAttach != null) {
-                runCatching { module.deoptimize(tinkerAttach) }
                 runCatching {
                     module.hook(tinkerAttach)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)

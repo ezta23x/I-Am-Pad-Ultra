@@ -138,7 +138,24 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       resize: vertical;
     }
+    @keyframes impad-spin {
+      to { transform: rotate(360deg); }
+    }
+    .btn-spinner {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: impad-spin 0.65s linear infinite;
+      flex-shrink: 0;
+    }
     .tool-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
       border: 1px solid var(--border);
       background: var(--card);
       color: var(--text);
@@ -147,8 +164,10 @@
       font-size: 12.5px;
       font-weight: 500;
       cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.15s ease, background-color 0.15s ease;
     }
-    .tool-btn:active { opacity: 0.72; }
+    .tool-btn:active:not(:disabled) { transform: scale(0.96); opacity: 0.75; }
+    .tool-btn:disabled { opacity: 0.6; cursor: not-allowed; }
     .section-title {
       margin: 14px 2px 6px;
       font-size: 12px;
@@ -263,6 +282,10 @@
       border-top: 1px solid var(--border);
     }
     .save-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
       width: 100%;
       border: none;
       border-radius: 10px;
@@ -272,9 +295,14 @@
       background: var(--accent);
       color: #ffffff;
       cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    .save-btn:active:not(:disabled) {
+      transform: scale(0.985);
+      opacity: 0.85;
     }
     .save-btn:disabled {
-      opacity: 0.55;
+      opacity: 0.6;
       cursor: not-allowed;
     }
   </style>
@@ -965,9 +993,19 @@
       }
     }
 
+    function setButtonLoading(btn, loading, loadingText, idleText) {
+      if (!btn) return;
+      btn.disabled = loading;
+      if (loading) {
+        btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>' + loadingText + '</span>';
+      } else {
+        btn.textContent = idleText;
+      }
+    }
+
     async function saveConfig() {
       const btn = document.getElementById("btn-save");
-      btn.disabled = true;
+      setButtonLoading(btn, true, "保存并重启中...", "保存");
       try {
         const enabledKeys = [...selectedSet].filter(isValidKey);
         const newlyDisabledKeys = [...savedBaselineSet].filter(
@@ -1115,7 +1153,7 @@
           ksuToast("保存失败");
         }
       } finally {
-        btn.disabled = false;
+        setButtonLoading(btn, false, "保存并重启中...", "保存");
       }
     }
 
@@ -1166,7 +1204,7 @@
 
     async function copyDiagnostics() {
       const btn = document.getElementById("btn-diag");
-      btn.disabled = true;
+      setButtonLoading(btn, true, "收集中...", "复制诊断信息");
       try {
         let report = "";
         if (!window.ksu || typeof window.ksu.exec !== "function") {
@@ -1254,7 +1292,7 @@
           ksuToast("请手动复制诊断信息");
         }
       } finally {
-        btn.disabled = false;
+        setButtonLoading(btn, false, "收集中...", "复制诊断信息");
       }
     }
 

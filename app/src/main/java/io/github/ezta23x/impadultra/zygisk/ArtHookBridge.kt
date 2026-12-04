@@ -400,9 +400,10 @@ class ArtHookBridge : IHookBridge {
 
         @JvmStatic
         @Keep
+        @Synchronized
         private fun deoptProbeStub() {
-            // Intentionally empty: loaded via InMemoryDexClassLoader (no AOT code).
-            // Invoking once resolves its ArtMethod entry point to art_quick_to_interpreter_bridge.
+            // Marked @Synchronized so ART's Nterp rejects it and assigns the true
+            // art_quick_to_interpreter_bridge rather than ExecuteNterpImpl (API 31+).
         }
 
         internal fun ensureInterpreterBridgeReady() {
