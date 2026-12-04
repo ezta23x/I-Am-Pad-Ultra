@@ -874,37 +874,60 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
 
 /// Temporarily enable Runtime debug state around DexFile_setTrusted and restore the previous state.
 static G_DEBUG_STATE_OFFSET: AtomicUsize = AtomicUsize::new(usize::MAX);
+static G_DEBUG_STATE_WIDTH: AtomicUsize = AtomicUsize::new(0);
 
-unsafe fn resolve_debug_state_offset() -> usize {
-    let mut offset = G_DEBUG_STATE_OFFSET.load(Ordering::Relaxed);
-    if offset == usize::MAX {
-        let set_dbg = G_SET_RUNTIME_DEBUG_STATE.load(Ordering::Relaxed);
-        if set_dbg != 0 {
-            // Call SetRuntimeDebugState on zeroed scratch, scan for the written byte
-            let mut scratch = [0u8; 4096];
-            let f: unsafe extern "C" fn(*mut u8, libc::c_int) = std::mem::transmute(set_dbg);
-            f(scratch.as_mut_ptr(), 1);
-            offset = 0;
-            let mut i = 1usize;
-            while i + 4 <= scratch.len() {
-                let mut v = 0u32;
-                std::ptr::copy_nonoverlapping(
-                    scratch.as_ptr().add(i),
-                    &mut v as *mut u32 as *mut u8,
-                    4,
-                );
-                if v == 1 {
-                    offset = i;
-                    break;
-                }
-                i += 1;
+fn probe_debug_state_layout(s_zero: &[u8], s_ones: &[u8]) -> Option<(usize, usize)> {
+    let len = s_zero.len().min(s_ones.len());
+    let mut first = None;
+    let mut last = 0usize;
+    for i in 1..len {
+        if s_ones[i] == 0x00 {
+            if first.is_none() {
+                first = Some(i);
             }
-        } else {
-            offset = 0; // function unavailable, skip memory write
+            last = i;
         }
-        G_DEBUG_STATE_OFFSET.store(offset, Ordering::Relaxed);
     }
-    offset
+    let first = first?;
+    if !s_ones[first..=last].iter().all(|&b| b == 0x00) {
+        return None;
+    }
+    let width = last - first + 1;
+    let valid_shape = match width {
+        1 => s_zero[first] == 1,
+        4 => {
+            first % 4 == 0
+                && s_zero[first] == 1
+                && s_zero[first + 1..first + 4] == [0, 0, 0]
+        }
+        _ => false,
+    };
+    valid_shape.then_some((first, width))
+}
+
+unsafe fn resolve_debug_state_layout() -> (usize, usize) {
+    let offset = G_DEBUG_STATE_OFFSET.load(Ordering::Acquire);
+    if offset != usize::MAX {
+        return (offset, G_DEBUG_STATE_WIDTH.load(Ordering::Acquire));
+    }
+    let set_dbg = G_SET_RUNTIME_DEBUG_STATE.load(Ordering::Relaxed);
+    let (new_offset, new_width) = if set_dbg != 0 {
+        // Probe with 0x00 and 0xFF scratch buffers to detect both offset and exact field width (1 or 4 bytes).
+        let mut s_zero = [0u8; 4096];
+        let mut s_ones = [0xFFu8; 4096];
+        let f: unsafe extern "C" fn(*mut u8, libc::c_int) = std::mem::transmute(set_dbg);
+        f(s_zero.as_mut_ptr(), 1);
+        f(s_ones.as_mut_ptr(), 0);
+        probe_debug_state_layout(&s_zero, &s_ones).unwrap_or((0, 0))
+    } else {
+        (0, 0)
+    };
+    G_DEBUG_STATE_WIDTH.store(new_width, Ordering::Release);
+    G_DEBUG_STATE_OFFSET.store(new_offset, Ordering::Release);
+    if new_offset != 0 {
+        logi!("Zygisk: debug_state_ layout offset={new_offset} width={new_width}");
+    }
+    (new_offset, new_width)
 }
 
 unsafe fn enter_trust_debug_state() -> Option<u32> {
@@ -917,14 +940,27 @@ unsafe fn enter_trust_debug_state() -> Option<u32> {
         return None;
     }
 
-    let offset = resolve_debug_state_offset();
+    let (offset, width) = resolve_debug_state_layout();
     let prev_state = if offset != 0 {
-        let ptr = (runtime as *mut u8).add(offset) as *mut u32;
-        let prev = ptr.read_volatile();
-        if prev == 0 {
-            ptr.write_volatile(2);
+        let ptr = (runtime as *mut u8).add(offset);
+        match width {
+            1 => {
+                let prev = ptr.read_volatile();
+                if prev < 2 {
+                    ptr.write_volatile(2u8);
+                }
+                Some(prev as u32)
+            }
+            4 => {
+                let ptr32 = ptr as *mut u32;
+                let prev = ptr32.read_volatile();
+                if prev < 2 {
+                    ptr32.write_volatile(2u32);
+                }
+                Some(prev)
+            }
+            _ => None,
         }
-        Some(prev)
     } else {
         None
     };
@@ -950,10 +986,14 @@ unsafe fn exit_trust_debug_state(prev_state: Option<u32>) {
     }
 
     if let Some(prev) = prev_state {
-        let offset = G_DEBUG_STATE_OFFSET.load(Ordering::Relaxed);
-        if offset != usize::MAX && offset != 0 {
-            let ptr = (runtime as *mut u8).add(offset) as *mut u32;
-            ptr.write_volatile(prev);
+        let (offset, width) = resolve_debug_state_layout();
+        if offset != 0 {
+            let ptr = (runtime as *mut u8).add(offset);
+            match width {
+                1 => ptr.write_volatile(prev as u8),
+                4 => (ptr as *mut u32).write_volatile(prev),
+                _ => {}
+            }
         }
     }
 
@@ -1148,4 +1188,34 @@ pub fn allocate_instance(env: *mut RawJNIEnv, cls: jclass) -> jobject {
         return std::ptr::null_mut();
     }
     unsafe { ((*(*env)).v1_6.AllocObject)(env, cls) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::probe_debug_state_layout;
+
+    #[test]
+    fn probes_one_byte_debug_state_without_adjacent_corruption() {
+        let mut s_zero = [0u8; 64];
+        let mut s_ones = [0xFFu8; 64];
+        s_zero[17] = 1;
+        s_ones[17] = 0x00;
+        assert_eq!(probe_debug_state_layout(&s_zero, &s_ones), Some((17, 1)));
+    }
+
+    #[test]
+    fn probes_four_byte_aligned_debug_state() {
+        let mut s_zero = [0u8; 64];
+        let mut s_ones = [0xFFu8; 64];
+        s_zero[16..20].copy_from_slice(&1u32.to_le_bytes());
+        s_ones[16..20].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(probe_debug_state_layout(&s_zero, &s_ones), Some((16, 4)));
+    }
+
+    #[test]
+    fn rejects_invalid_or_unmodified_probe_buffers() {
+        let s_zero = [0u8; 64];
+        let s_ones = [0xFFu8; 64];
+        assert_eq!(probe_debug_state_layout(&s_zero, &s_ones), None);
+    }
 }

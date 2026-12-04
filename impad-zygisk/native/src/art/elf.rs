@@ -219,6 +219,7 @@ impl ElfFile {
         let sym_base = unsafe { self.base.add(sym_sh.sh_offset as usize) };
         let str_base = unsafe { self.base.add(str_sh.sh_offset as usize) };
         let count = sym_sh.sh_size as usize / std::mem::size_of::<Sym>();
+        let mut fallback: Option<usize> = None;
         for i in 0..count {
             let sym = unsafe { &*(sym_base.add(i * std::mem::size_of::<Sym>()) as *const Sym) };
             if sym.st_value == 0 {
@@ -229,16 +230,14 @@ impl ElfFile {
                     .to_str()
                     .unwrap_or("")
             };
-            let matched = if prefix {
-                name.starts_with(target)
-            } else {
-                name == target
-            };
-            if matched {
+            if name == target {
                 return Some(sym.st_value as usize);
             }
+            if fallback.is_none() && symbol_name_matches(name, target, prefix) {
+                fallback = Some(sym.st_value as usize);
+            }
         }
-        None
+        fallback
     }
 
     /// Scan `.dynsym` then `.symtab` for exact `sym_name`. Returns value (offset from base) if found.
@@ -481,5 +480,30 @@ fn find_loaded_library_base(target: &str) -> usize {
         q.base
     } else {
         0
+    }
+}
+
+fn symbol_name_matches(name: &str, target: &str, prefix: bool) -> bool {
+    if name == target {
+        return true;
+    }
+    if prefix {
+        return name.starts_with(target);
+    }
+    name.starts_with(target) && name.as_bytes().get(target.len()) == Some(&b'.')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::symbol_name_matches;
+
+    #[test]
+    fn matches_exact_and_compiler_dot_suffix_without_loose_prefix() {
+        let sym = "_ZN3art7Runtime17SetJavaDebuggableEb";
+        assert!(symbol_name_matches(sym, sym, false));
+        assert!(symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.llvm.1234", sym, false));
+        assert!(symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.__uniq.99", sym, false));
+        assert!(!symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEbExtra", sym, false));
+        assert!(symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEbExtra", sym, true));
     }
 }
