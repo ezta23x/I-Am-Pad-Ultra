@@ -97,7 +97,9 @@ class ArtHookBridge : IHookBridge {
         ) {
             return false
         }
-        ensureStaticClassInitialized(executable)
+        // Do NOT force-initialize arbitrary caller classes (<clinit>) during deoptimize:
+        // running host static initializers prematurely inside TinkerApplication.onBaseContextAttached
+        // can abort the process before native libraries or Application context are ready.
         val targetArt = nativeGetArtMethod(executable)
         return if (targetArt == 0L) false else nativeDeoptimizeMethod(targetArt)
     }

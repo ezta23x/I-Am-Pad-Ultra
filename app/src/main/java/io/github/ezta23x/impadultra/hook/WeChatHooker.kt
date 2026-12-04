@@ -108,21 +108,51 @@ internal class WeChatHooker : AppHooker {
             return UI_DENYLIST_PREFIXES.any { className.startsWith(it) }
         }
 
+        private fun isIgnoredFrame(name: String, hookedUiClass: String?): Boolean {
+            if (name == hookedUiClass) return true
+            for (prefix in HOOK_FRAME_PREFIXES) {
+                if (name.startsWith(prefix)) return true
+            }
+            return false
+        }
+
+        internal fun shouldSpoofFoldableForStack(
+            frames: Array<StackTraceElement>,
+            workerProfileClass: String? = null,
+            hookedUiClass: String? = null,
+        ): Boolean {
+            var inspected = 0
+            var hasUiDenylist = false
+            for (frame in frames) {
+                val name = frame.className
+                if (isIgnoredFrame(name, hookedUiClass)) continue
+                if (isPadAuthCallerClass(name, workerProfileClass)) return true
+                if (!hasUiDenylist && isUiDenylistedCallerClass(name)) {
+                    hasUiDenylist = true
+                }
+                inspected++
+                if (inspected >= STACK_INSPECT_DEPTH) break
+            }
+            return !hasUiDenylist
+        }
+
         internal fun shouldSpoofFoldableForStack(
             classNames: Sequence<String>,
             workerProfileClass: String? = null,
             hookedUiClass: String? = null,
         ): Boolean {
-            val inspected = classNames
-                .filter { name ->
-                    name != hookedUiClass && HOOK_FRAME_PREFIXES.none { name.startsWith(it) }
+            var inspected = 0
+            var hasUiDenylist = false
+            for (name in classNames) {
+                if (isIgnoredFrame(name, hookedUiClass)) continue
+                if (isPadAuthCallerClass(name, workerProfileClass)) return true
+                if (!hasUiDenylist && isUiDenylistedCallerClass(name)) {
+                    hasUiDenylist = true
                 }
-                .take(STACK_INSPECT_DEPTH)
-                .toList()
-            if (inspected.any { isPadAuthCallerClass(it, workerProfileClass) }) {
-                return true
+                inspected++
+                if (inspected >= STACK_INSPECT_DEPTH) break
             }
-            return inspected.none { isUiDenylistedCallerClass(it) }
+            return !hasUiDenylist
         }
     }
 
@@ -322,10 +352,9 @@ internal class WeChatHooker : AppHooker {
         module.hook(isFoldableOrTablet)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .intercept { chain ->
-                val frames = Throwable().stackTrace.asSequence().map { it.className }
                 if (
                     shouldSpoofFoldableForStack(
-                        classNames = frames,
+                        frames = Throwable().stackTrace,
                         workerProfileClass = workerProfileClass,
                         hookedUiClass = foldableUiClass,
                     )

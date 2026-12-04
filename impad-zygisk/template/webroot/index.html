@@ -1003,9 +1003,20 @@
       }
     }
 
+    function waitNextPaint() {
+      return new Promise((resolve) => {
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => setTimeout(resolve, 16));
+        } else {
+          setTimeout(resolve, 16);
+        }
+      });
+    }
+
     async function saveConfig() {
       const btn = document.getElementById("btn-save");
       setButtonLoading(btn, true, "保存并重启中...", "保存");
+      await waitNextPaint();
       try {
         const enabledKeys = [...selectedSet].filter(isValidKey);
         const newlyDisabledKeys = [...savedBaselineSet].filter(
@@ -1205,6 +1216,7 @@
     async function copyDiagnostics() {
       const btn = document.getElementById("btn-diag");
       setButtonLoading(btn, true, "收集中...", "复制诊断信息");
+      await waitNextPaint();
       try {
         let report = "";
         if (!window.ksu || typeof window.ksu.exec !== "function") {
@@ -1259,7 +1271,7 @@
             '  echo "(not found)"',
             'fi',
             'echo "--- recent module logs (tail 80) ---"',
-            'LOGS=$(logcat -d -v time 2>/dev/null | grep -E "ImpPad|ImpZygiskEntry|ArtHookBridge|ModuleActivator|ImPadCow|impadultra|impad_zygisk" | tail -n 80 || true)',
+            'LOGS=$(logcat -d -t 5000 -v time 2>/dev/null | grep -E "ImpPad|ImpZygiskEntry|ArtHookBridge|ModuleActivator|ImPadCow|impadultra|impad_zygisk" | tail -n 80 || true)',
             'if [ -n "$LOGS" ]; then',
             '  printf "%s\\n" "$LOGS"',
             'else',

@@ -46,23 +46,38 @@ pub fn parse_maps_line(line: &[u8]) -> Option<MapEntry> {
     })
 }
 
-fn collect_matching_entries(needle: &str) -> Vec<MapEntry> {
+/// Read `/proc/self/maps` safely with `O_CLOEXEC` and `EINTR` retry.
+pub(crate) fn read_self_maps() -> Option<Vec<u8>> {
     // SAFETY: standard POSIX open/read/close on /proc/self/maps
-    let fd = unsafe { libc::open(c"/proc/self/maps".as_ptr(), libc::O_RDONLY) };
+    let fd = unsafe { libc::open(c"/proc/self/maps".as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
     if fd < 0 {
-        return Vec::new();
+        return None;
     }
     let mut bytes = Vec::with_capacity(65536);
     let mut buf = [0u8; 4096];
     loop {
         let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-        if n <= 0 {
+        if n == 0 {
             break;
+        }
+        if n < 0 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            unsafe { libc::close(fd) };
+            return None;
         }
         bytes.extend_from_slice(&buf[..n as usize]);
     }
     unsafe { libc::close(fd) };
-    // Collect ALL matching entries first (close maps fd), THEN remap — matches C++ order
+    Some(bytes)
+}
+
+fn collect_matching_entries(needle: &str) -> Vec<MapEntry> {
+    let Some(bytes) = read_self_maps() else {
+        return Vec::new();
+    };
+    // Collect ALL matching entries first (maps fd already closed), THEN remap
     bytes
         .split(|&b| b == b'\n')
         .filter_map(parse_maps_line)

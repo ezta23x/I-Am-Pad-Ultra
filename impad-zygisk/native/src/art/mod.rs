@@ -31,6 +31,7 @@ pub const ACC_PROTECTED: u32 = 0x0004;
 pub const ACC_STATIC: u32 = 0x0008;
 pub const ACC_NATIVE: u32 = 0x0100;
 pub const ACC_ABSTRACT: u32 = 0x0400;
+pub const ACC_NTERP_FAST_PATH: u32 = 0x00200000; // kAccNterpEntryPointFastPathFlag (API 31+)
 pub const ACC_COMPILE_DONT_BOTHER: u32 = 0x02000000;
 pub const ACC_FAST_INTERPRETER: u32 = 0x40000000; // kAccFastInterpreterToInterpreterInvoke
 pub const ACC_INTRINSIC: u32 = 0x80000000;
@@ -226,22 +227,7 @@ impl Drop for WritableArtMethod {
 }
 
 fn get_prot_for_addr(addr: usize) -> Option<c_int> {
-    let fd = unsafe { libc::open(c"/proc/self/maps".as_ptr(), libc::O_RDONLY) };
-    if fd < 0 {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(65536);
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-        if n <= 0 {
-            break;
-        }
-        bytes.extend_from_slice(&buf[..n as usize]);
-    }
-    unsafe {
-        libc::close(fd);
-    }
+    let bytes = crate::so_hider::read_self_maps()?;
     for line in bytes.split(|&b| b == b'\n') {
         let s = std::str::from_utf8(line).unwrap_or("");
         let mut p = s.splitn(6, ' ');
@@ -272,22 +258,9 @@ fn is_addr_in_libart_exec(addr: usize) -> bool {
     if addr == 0 {
         return false;
     }
-    let fd = unsafe { libc::open(c"/proc/self/maps".as_ptr(), libc::O_RDONLY) };
-    if fd < 0 {
+    let Some(bytes) = crate::so_hider::read_self_maps() else {
         return false;
-    }
-    let mut bytes = Vec::with_capacity(65536);
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-        if n <= 0 {
-            break;
-        }
-        bytes.extend_from_slice(&buf[..n as usize]);
-    }
-    unsafe {
-        libc::close(fd);
-    }
+    };
     for line in bytes.split(|&b| b == b'\n') {
         let s = std::str::from_utf8(line).unwrap_or("");
         let mut parts = s.split_whitespace();
@@ -952,7 +925,10 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
         }
         call_set_not_intrinsic(target_art);
         let af_ptr = (target_art + af_off) as *mut u32;
-        let updated = (af_ptr.read_volatile() | ACC_COMPILE_DONT_BOTHER) & !precomp & !fast_interp;
+        let updated = (af_ptr.read_volatile() | ACC_COMPILE_DONT_BOTHER)
+            & !precomp
+            & !fast_interp
+            & !ACC_NTERP_FAST_PATH;
         af_ptr.write_volatile(updated);
         ((target_art + ep_off) as *mut usize).write_volatile(interp_bridge);
     }

@@ -97,37 +97,6 @@ mod android_impl {
         Failed,
     }
 
-    fn read_self_maps() -> Option<Vec<u8>> {
-        let fd = unsafe { libc::open(c"/proc/self/maps".as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
-        if fd < 0 {
-            loge!(
-                "PropCow: open /proc/self/maps failed: {}",
-                std::io::Error::last_os_error()
-            );
-            return None;
-        }
-        let mut bytes = Vec::with_capacity(65536);
-        let mut buf = [0u8; 4096];
-        loop {
-            let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-            if n == 0 {
-                break;
-            }
-            if n < 0 {
-                let err = std::io::Error::last_os_error();
-                if err.raw_os_error() == Some(libc::EINTR) {
-                    continue;
-                }
-                loge!("PropCow: read /proc/self/maps failed: {err}");
-                unsafe { libc::close(fd) };
-                return None;
-            }
-            bytes.extend_from_slice(&buf[..n as usize]);
-        }
-        unsafe { libc::close(fd) };
-        Some(bytes)
-    }
-
     /// Copy-On-Write remap the property's backing `/dev/__properties__` VMA as
     /// `MAP_PRIVATE | MAP_FIXED` and write `new_value` strictly inside this process.
     pub unsafe fn override_property_cow<F>(
@@ -148,7 +117,8 @@ mod android_impl {
             return CowOverrideResult::NotFound;
         }
 
-        let Some(maps) = read_self_maps() else {
+        let Some(maps) = crate::so_hider::read_self_maps() else {
+            loge!("PropCow: read /proc/self/maps failed");
             return CowOverrideResult::Failed;
         };
         let Some(vma) = find_vma_for_addr(&maps, pi as usize) else {
