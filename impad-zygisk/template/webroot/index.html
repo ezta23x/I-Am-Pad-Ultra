@@ -285,7 +285,7 @@
     <span id="status-text" class="status-text">读取中...</span>
   </div>
 
-  <p class="note">已识别的可兼容应用与分身置顶显示，下方可按需勾选其他已安装应用。保存后自动停止已变更应用使其生效；请勿在 LSPosed 中重复勾选。</p>
+  <p class="note">已识别的可兼容应用与双开分身置顶显示，支持按用户空间独立开关。保存后仅停止已变更实例使其生效；请勿在 LSPosed 中重复勾选。</p>
 
   <div id="banner" class="banner"></div>
 
@@ -305,7 +305,7 @@
       id="search-input"
       class="search-input"
       type="search"
-      placeholder="搜索应用名称或包名..."
+      placeholder="搜索应用名称、包名或用户空间..."
       autocomplete="off"
       autocapitalize="off"
       spellcheck="false"
@@ -360,9 +360,10 @@
     const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
     const HINT_RE = /^[a-z]+$/;
 
-    let selectedSet = new Set(["com.tencent.mobileqq"]);
-    let savedBaselineSet = new Set(["com.tencent.mobileqq"]);
+    let selectedSet = new Set(["com.tencent.mobileqq@0"]);
+    let savedBaselineSet = new Set(["com.tencent.mobileqq@0"]);
     let savedHints = new Map();
+    let userMetaMap = new Map([[0, "主空间"]]);
     let installedMap = new Map();
     let compatItems = [];
     let otherItems = [];
@@ -374,6 +375,33 @@
       return typeof pkg === "string" && PKG_RE.test(pkg) && pkg !== SELF_PKG;
     }
 
+    function makeKey(pkg, userId) {
+      return pkg + "@" + userId;
+    }
+
+    function parseKey(key) {
+      if (typeof key !== "string") return null;
+      const atIdx = key.indexOf("@");
+      if (atIdx <= 0) return null;
+      const pkg = key.slice(0, atIdx).trim();
+      const uidStr = key.slice(atIdx + 1).trim();
+      if (!isValidPkg(pkg) || !/^\d+$/.test(uidStr)) return null;
+      return { pkg, userId: Number(uidStr) };
+    }
+
+    function isValidKey(key) {
+      return parseKey(key) !== null;
+    }
+
+    function formatUserBadge(userId) {
+      if (userId === 0) return null;
+      const rawName = (userMetaMap.get(userId) || "").toLowerCase();
+      if (rawName.includes("work") || rawName.includes("工作")) {
+        return "工作资料 · User " + userId;
+      }
+      return "分身 · User " + userId;
+    }
+
     function classifyKnown(pkg) {
       const official = KNOWN_MAP.get(pkg);
       if (official) {
@@ -381,7 +409,7 @@
       }
       const fam = CLONE_FAMILIES.find((item) => pkg.includes(item.needle));
       if (fam) {
-        return { kind: "clone", order: 100 + fam.order, fallbackName: fam.label + " 分身" };
+        return { kind: "clone", order: fam.order, fallbackName: fam.label + " 分身" };
       }
       return null;
     }
@@ -407,8 +435,8 @@
 
     function isDirty() {
       if (selectedSet.size !== savedBaselineSet.size) return true;
-      for (const pkg of selectedSet) {
-        if (!savedBaselineSet.has(pkg)) return true;
+      for (const key of selectedSet) {
+        if (!savedBaselineSet.has(key)) return true;
       }
       return false;
     }
@@ -481,8 +509,93 @@
       }
     }
 
-    async function loadInstalledApps() {
+    async function loadInstalledApps(configuredPkgs) {
       const discovered = new Map();
+      const users = new Map([[0, "主空间"]]);
+
+      if (window.ksu && typeof window.ksu.exec === "function") {
+        const shellCmd = [
+          'USERS_OUT=$(pm list users 2>/dev/null || cmd user list 2>/dev/null || true)',
+          'printf "%s\\n" "$USERS_OUT" | sed -n "s/.*UserInfo{\\([0-9][0-9]*\\):\\([^:]*\\):.*/__USERMETA__:\\1:\\2/p"',
+          'UIDS=$(printf "%s\\n" "$USERS_OUT" | sed -n "s/.*UserInfo{\\([0-9][0-9]*\\):.*/\\1/p" | sort -nu)',
+          'if [ -z "$UIDS" ]; then',
+          '  UIDS=$(for d in /data/user/*; do [ -d "$d" ] && b=${d##*/} && printf "%s\\n" "$b" | grep -Eq "^[0-9]+$" && printf "%s\\n" "$b"; done | sort -nu)',
+          'fi',
+          '[ -n "$UIDS" ] || UIDS="0"',
+          'for uid in $UIDS; do',
+          '  printf "__USER__:%s\\n" "$uid"',
+          '  pm list packages --user "$uid" -3 2>/dev/null || cmd package list packages --user "$uid" -3 2>/dev/null || true',
+          '  printf "__SYS__\\n"',
+          '  pm list packages --user "$uid" -s 2>/dev/null || cmd package list packages --user "$uid" -s 2>/dev/null || true',
+          'done',
+        ].join("\n");
+
+        const res = await ksuExec(shellCmd);
+        if (res.errno === 0 && res.stdout) {
+          let currentUid = 0;
+          let inSystem = false;
+          const uniquePkgs = new Set();
+          const rawInstances = [];
+          const seenKeys = new Set();
+
+          for (const rawLine of res.stdout.replace(/\r/g, "").split("\n")) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            if (line.startsWith("__USERMETA__:")) {
+              const rest = line.slice(13);
+              const sep = rest.indexOf(":");
+              if (sep > 0) {
+                const uid = Number(rest.slice(0, sep));
+                const name = rest.slice(sep + 1).trim();
+                if (!Number.isNaN(uid) && uid >= 0) {
+                  users.set(uid, uid === 0 ? "主空间" : (name || "User " + uid));
+                }
+              }
+              continue;
+            }
+            if (line.startsWith("__USER__:")) {
+              const uid = Number(line.slice(9).trim());
+              if (!Number.isNaN(uid) && uid >= 0) {
+                currentUid = uid;
+                if (!users.has(uid)) {
+                  users.set(uid, uid === 0 ? "主空间" : "User " + uid);
+                }
+              }
+              inSystem = false;
+              continue;
+            }
+            if (line === "__SYS__") {
+              inSystem = true;
+              continue;
+            }
+            if (!line.startsWith("package:")) continue;
+            const pkg = line.slice(8).trim();
+            if (!isValidPkg(pkg)) continue;
+            const key = makeKey(pkg, currentUid);
+            if (seenKeys.has(key)) continue;
+            if (!inSystem || classifyKnown(pkg) !== null || configuredPkgs.has(pkg)) {
+              seenKeys.add(key);
+              uniquePkgs.add(pkg);
+              rawInstances.push({ key, pkg, userId: currentUid });
+            }
+          }
+
+          if (rawInstances.length > 0) {
+            const labels = new Map();
+            queryPackageLabels([...uniquePkgs], labels);
+            for (const inst of rawInstances) {
+              discovered.set(inst.key, {
+                pkg: inst.pkg,
+                userId: inst.userId,
+                label: labels.get(inst.pkg) || KNOWN_MAP.get(inst.pkg)?.name || inst.pkg,
+              });
+            }
+            userMetaMap = users;
+            previewMode = false;
+            return discovered;
+          }
+        }
+      }
 
       if (window.ksu && typeof window.ksu.listPackages === "function") {
         try {
@@ -498,7 +611,7 @@
           }
           for (const pkg of systemPkgs) {
             if (!isValidPkg(pkg) || seen.has(pkg)) continue;
-            if (classifyKnown(pkg) !== null || selectedSet.has(pkg) || savedBaselineSet.has(pkg)) {
+            if (classifyKnown(pkg) !== null || configuredPkgs.has(pkg)) {
               seen.add(pkg);
               targetPkgs.push(pkg);
             }
@@ -508,52 +621,23 @@
             const labels = new Map();
             queryPackageLabels(targetPkgs, labels);
             for (const pkg of targetPkgs) {
-              discovered.set(pkg, labels.get(pkg) || KNOWN_MAP.get(pkg)?.name || pkg);
+              discovered.set(makeKey(pkg, 0), {
+                pkg,
+                userId: 0,
+                label: labels.get(pkg) || KNOWN_MAP.get(pkg)?.name || pkg,
+              });
             }
+            userMetaMap = users;
             previewMode = false;
             return discovered;
           }
         } catch (_) {}
       }
 
-      if (window.ksu && typeof window.ksu.exec === "function") {
-        const res = await ksuExec(
-          'pm list packages -3 2>/dev/null; printf "__SYS__\\n"; pm list packages -s 2>/dev/null'
-        );
-        if (res.errno === 0 && res.stdout) {
-          let inSystem = false;
-          const allPkgs = [];
-          const seen = new Set();
-          for (const rawLine of res.stdout.replace(/\r/g, "").split("\n")) {
-            const line = rawLine.trim();
-            if (!line) continue;
-            if (line === "__SYS__") {
-              inSystem = true;
-              continue;
-            }
-            if (!line.startsWith("package:")) continue;
-            const pkg = line.slice(8).trim();
-            if (!isValidPkg(pkg) || seen.has(pkg)) continue;
-            if (!inSystem || classifyKnown(pkg) !== null || selectedSet.has(pkg) || savedBaselineSet.has(pkg)) {
-              seen.add(pkg);
-              allPkgs.push(pkg);
-            }
-          }
-          if (allPkgs.length > 0) {
-            const labels = new Map();
-            queryPackageLabels(allPkgs, labels);
-            for (const pkg of allPkgs) {
-              discovered.set(pkg, labels.get(pkg) || KNOWN_MAP.get(pkg)?.name || pkg);
-            }
-            previewMode = false;
-            return discovered;
-          }
-        }
-      }
-
       previewMode = true;
+      userMetaMap = new Map([[0, "主空间"]]);
       for (const app of KNOWN_APPS) {
-        discovered.set(app.pkg, app.name);
+        discovered.set(makeKey(app.pkg, 0), { pkg: app.pkg, userId: 0, label: app.name });
       }
       return discovered;
     }
@@ -569,30 +653,40 @@
     function rebuildSections() {
       const nextCompat = [];
       const nextOther = [];
-      const allPkgs = new Set([...installedMap.keys(), ...selectedSet, ...savedBaselineSet]);
+      const allKeys = new Set([...installedMap.keys(), ...selectedSet, ...savedBaselineSet]);
 
-      for (const pkg of allPkgs) {
-        if (!isValidPkg(pkg)) continue;
-        const installed = previewMode ? KNOWN_MAP.has(pkg) : installedMap.has(pkg);
+      for (const key of allKeys) {
+        const parsed = parseKey(key);
+        if (!parsed) continue;
+        const { pkg, userId } = parsed;
+        const inst = installedMap.get(key);
+        const installed = previewMode ? (userId === 0 && KNOWN_MAP.has(pkg)) : Boolean(inst);
         const cls = classifyKnown(pkg);
         const displayName =
-          (installed ? installedMap.get(pkg) : null) ||
+          (inst ? inst.label : null) ||
           cls?.fallbackName ||
           pkg;
 
         const badges = [];
+        const userBadge = formatUserBadge(userId);
+        if (userBadge) {
+          badges.push({ text: userBadge, cls: "badge-clone" });
+        }
         if (cls?.kind === "clone") {
-          badges.push({ text: "分身", cls: "badge-clone" });
+          badges.push({ text: "改包分身", cls: "badge-clone" });
         }
         if (!installed) {
           badges.push({ text: "未安装", cls: "badge-muted" });
         }
 
         const item = {
+          key,
           pkg,
+          userId,
           name: displayName,
           installed,
           order: cls ? cls.order : 999,
+          isPkgClone: cls?.kind === "clone",
           badges,
         };
 
@@ -606,16 +700,19 @@
       nextCompat.sort((a, b) => {
         if (a.installed !== b.installed) return a.installed ? -1 : 1;
         if (a.order !== b.order) return a.order - b.order;
-        const byName = compareText(a.name, b.name);
-        return byName !== 0 ? byName : compareText(a.pkg, b.pkg);
+        if (a.isPkgClone !== b.isPkgClone) return a.isPkgClone ? 1 : -1;
+        if (a.pkg !== b.pkg) return compareText(a.pkg, b.pkg);
+        return a.userId - b.userId;
       });
 
       nextOther.sort((a, b) => {
-        const aPinned = savedBaselineSet.has(a.pkg) ? 0 : 1;
-        const bPinned = savedBaselineSet.has(b.pkg) ? 0 : 1;
+        const aPinned = savedBaselineSet.has(a.key) ? 0 : 1;
+        const bPinned = savedBaselineSet.has(b.key) ? 0 : 1;
         if (aPinned !== bPinned) return aPinned - bPinned;
         const byName = compareText(a.name, b.name);
-        return byName !== 0 ? byName : compareText(a.pkg, b.pkg);
+        if (byName !== 0) return byName;
+        if (a.pkg !== b.pkg) return compareText(a.pkg, b.pkg);
+        return a.userId - b.userId;
       });
 
       compatItems = nextCompat;
@@ -646,7 +743,7 @@
 
       const pkgDiv = document.createElement("div");
       pkgDiv.className = "pkg";
-      pkgDiv.textContent = item.pkg;
+      pkgDiv.textContent = item.userId === 0 ? item.pkg : (item.pkg + " (User " + item.userId + ")");
 
       meta.appendChild(titleLine);
       meta.appendChild(pkgDiv);
@@ -655,12 +752,12 @@
       sw.className = "switch";
       const input = document.createElement("input");
       input.type = "checkbox";
-      input.checked = selectedSet.has(item.pkg);
+      input.checked = selectedSet.has(item.key);
       input.addEventListener("change", () => {
         if (input.checked) {
-          selectedSet.add(item.pkg);
+          selectedSet.add(item.key);
         } else {
-          selectedSet.delete(item.pkg);
+          selectedSet.delete(item.key);
         }
         showBanner("", "");
         updateStatus();
@@ -681,7 +778,9 @@
       return items.filter(
         (item) =>
           item.name.toLowerCase().includes(searchQuery) ||
-          item.pkg.toLowerCase().includes(searchQuery)
+          item.pkg.toLowerCase().includes(searchQuery) ||
+          ("user " + item.userId).includes(searchQuery) ||
+          item.badges.some((b) => b.text.toLowerCase().includes(searchQuery))
       );
     }
 
@@ -730,8 +829,8 @@
 
     function selectCompatibleAll() {
       for (const item of compatItems) {
-        if (item.installed || selectedSet.has(item.pkg)) {
-          selectedSet.add(item.pkg);
+        if (item.installed || selectedSet.has(item.key)) {
+          selectedSet.add(item.key);
         }
       }
       showBanner("", "");
@@ -742,6 +841,32 @@
       selectedSet.clear();
       showBanner("", "");
       renderList();
+    }
+
+    function parseScopeLine(line) {
+      const eqIdx = line.indexOf("=");
+      const target = (eqIdx >= 0 ? line.slice(0, eqIdx) : line).trim();
+      const hint = (eqIdx >= 0 ? line.slice(eqIdx + 1) : "").trim().toLowerCase();
+      const atIdx = target.indexOf("@");
+      let pkg = target;
+      let userScope = "all";
+      if (atIdx >= 0) {
+        pkg = target.slice(0, atIdx).trim();
+        const uPart = target.slice(atIdx + 1).trim().toLowerCase();
+        if (uPart === "all") {
+          userScope = "all";
+        } else if (/^\d+$/.test(uPart)) {
+          userScope = Number(uPart);
+        } else {
+          return null;
+        }
+      }
+      if (!isValidPkg(pkg)) return null;
+      return {
+        pkg,
+        userScope,
+        hint: hint && HINT_RE.test(hint) ? hint : "",
+      };
     }
 
     async function loadConfig() {
@@ -759,42 +884,79 @@
       ].join("\n");
 
       const res = await ksuExec(cmd);
-      const hints = new Map();
+      const rawEntries = [];
+      const configuredPkgs = new Set();
       let execOk = true;
+      let useDefault = false;
 
       if (res.errno !== 0) {
         execOk = false;
-        selectedSet = new Set(["com.tencent.mobileqq"]);
-        savedBaselineSet = new Set(selectedSet);
+        useDefault = true;
       } else {
         const lines = res.stdout.replace(/\r/g, "").split("\n");
         const firstNonEmptyIdx = lines.findIndex((l) => l.trim().length > 0);
         const marker = firstNonEmptyIdx >= 0 ? lines[firstNonEmptyIdx].trim() : "__DEFAULT__";
 
         if (marker.startsWith("__FOUND__:")) {
-          const parsed = new Set();
           for (let i = firstNonEmptyIdx + 1; i < lines.length; i++) {
             const line = lines[i].trim();
             if (!line || line.startsWith("#")) continue;
-            const eqIdx = line.indexOf("=");
-            const pkg = (eqIdx >= 0 ? line.slice(0, eqIdx) : line).trim();
-            const hint = (eqIdx >= 0 ? line.slice(eqIdx + 1) : "").trim().toLowerCase();
-            if (!isValidPkg(pkg)) continue;
-            parsed.add(pkg);
-            if (hint && HINT_RE.test(hint)) {
-              hints.set(pkg, hint);
-            }
+            const parsed = parseScopeLine(line);
+            if (!parsed) continue;
+            rawEntries.push(parsed);
+            configuredPkgs.add(parsed.pkg);
           }
-          selectedSet = parsed;
-          savedBaselineSet = new Set(parsed);
         } else {
-          selectedSet = new Set(["com.tencent.mobileqq"]);
-          savedBaselineSet = new Set(selectedSet);
+          useDefault = true;
         }
       }
 
+      if (useDefault) {
+        configuredPkgs.add("com.tencent.mobileqq");
+      }
+
+      installedMap = await loadInstalledApps(configuredPkgs);
+
+      const hints = new Map();
+      const parsedSet = new Set();
+      if (useDefault) {
+        let added = false;
+        for (const [key, inst] of installedMap.entries()) {
+          if (inst.pkg === "com.tencent.mobileqq") {
+            parsedSet.add(key);
+            added = true;
+          }
+        }
+        if (!added) {
+          parsedSet.add("com.tencent.mobileqq@0");
+        }
+      } else {
+        for (const entry of rawEntries) {
+          if (entry.userScope === "all") {
+            let matchedAny = false;
+            for (const [key, inst] of installedMap.entries()) {
+              if (inst.pkg === entry.pkg) {
+                parsedSet.add(key);
+                if (entry.hint) hints.set(key, entry.hint);
+                matchedAny = true;
+              }
+            }
+            if (!matchedAny) {
+              const fallbackKey = makeKey(entry.pkg, 0);
+              parsedSet.add(fallbackKey);
+              if (entry.hint) hints.set(fallbackKey, entry.hint);
+            }
+          } else {
+            const key = makeKey(entry.pkg, entry.userScope);
+            parsedSet.add(key);
+            if (entry.hint) hints.set(key, entry.hint);
+          }
+        }
+      }
+
+      selectedSet = parsedSet;
+      savedBaselineSet = new Set(parsedSet);
       savedHints = hints;
-      installedMap = await loadInstalledApps();
       rebuildSections();
       renderList();
 
@@ -807,29 +969,30 @@
       const btn = document.getElementById("btn-save");
       btn.disabled = true;
       try {
-        const enabledPkgs = [...selectedSet].filter(isValidPkg);
-        const newlyDisabledPkgs = [...savedBaselineSet].filter(
-          (p) => !selectedSet.has(p) && isValidPkg(p)
+        const enabledKeys = [...selectedSet].filter(isValidKey);
+        const newlyDisabledKeys = [...savedBaselineSet].filter(
+          (k) => !selectedSet.has(k) && isValidKey(k)
         );
         const changedSet = new Set();
-        for (const p of enabledPkgs) {
-          if (!savedBaselineSet.has(p)) changedSet.add(p);
+        for (const k of enabledKeys) {
+          if (!savedBaselineSet.has(k)) changedSet.add(k);
         }
-        for (const p of newlyDisabledPkgs) {
-          changedSet.add(p);
+        for (const k of newlyDisabledKeys) {
+          changedSet.add(k);
         }
-        const changedPkgs = [...changedSet];
-        const cacheCleanPkgs = [...new Set([...enabledPkgs, ...newlyDisabledPkgs])];
+        const changedKeys = [...changedSet];
+        const cacheCleanKeys = [...new Set([...enabledKeys, ...newlyDisabledKeys])];
 
         const staticEntries = [];
-        const probePkgs = [];
-        for (const pkg of enabledPkgs) {
+        const probeKeys = [];
+        for (const key of enabledKeys) {
+          const { pkg } = parseKey(key);
           if (classifyKnown(pkg) !== null) {
-            staticEntries.push(pkg);
-          } else if (savedHints.has(pkg)) {
-            staticEntries.push(pkg + "=" + savedHints.get(pkg));
+            staticEntries.push(key);
+          } else if (savedHints.has(key)) {
+            staticEntries.push(key + "=" + savedHints.get(key));
           } else {
-            probePkgs.push(pkg);
+            probeKeys.push(key);
           }
         }
 
@@ -844,26 +1007,27 @@
           "printf '%s\\n' " + printfArgs.join(" ") + ' > "$TMP_PERSIST" || exit 1',
         ];
 
-        if (probePkgs.length > 0) {
+        if (probeKeys.length > 0) {
           lines.push(
             'detect_entry() {',
-            '  pkg="$1"',
+            '  key="$1"',
+            '  pkg="${key%@*}"',
             '  dump=$(dumpsys package "$pkg" 2>/dev/null)',
             '  case "$dump" in',
             '    *com.tencent.mobileqq.activity.SplashActivity*|*com.tencent.mobileqq.qfix.QFixApplicationImpl*|*com.tencent.mobileqq.app.CoreService*)',
-            '      printf "%s=qq" "$pkg" ;;',
+            '      printf "%s=qq" "$key" ;;',
             '    *com.tencent.mm.ui.LauncherUI*|*com.tencent.mm.app.Application*)',
-            '      printf "%s=wechat" "$pkg" ;;',
+            '      printf "%s=wechat" "$key" ;;',
             '    *com.xunmeng.pinduoduo.ui.activity.MainFrameActivity*|*com.xunmeng.pinduoduo.ui.activity.HomeActivity*)',
-            '      printf "%s=pdd" "$pkg" ;;',
+            '      printf "%s=pdd" "$key" ;;',
             '    *com.xingin.xhs.index.v2.IndexActivityV2*)',
-            '      printf "%s=nodexkit" "$pkg" ;;',
+            '      printf "%s=nodexkit" "$key" ;;',
             '    *)',
-            '      printf "%s" "$pkg" ;;',
+            '      printf "%s" "$key" ;;',
             '  esac',
             '}',
-            'for pkg in ' + probePkgs.join(" ") + '; do',
-            '  entry=$(detect_entry "$pkg")',
+            'for key in ' + probeKeys.join(" ") + '; do',
+            '  entry=$(detect_entry "$key")',
             '  printf "%s\\n" "$entry" >> "$TMP_PERSIST" || exit 1',
             '  printf "__ENTRY__:%s\\n" "$entry"',
             'done'
@@ -889,30 +1053,31 @@
           'done'
         );
 
-        if (cacheCleanPkgs.length > 0) {
+        if (cacheCleanKeys.length > 0) {
           lines.push(
-            "for pkg in " + cacheCleanPkgs.join(" ") + "; do",
-            '  for cdir in /data/user/*/"$pkg"/code_cache; do',
-            '    [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_*',
-            "  done",
+            "for key in " + cacheCleanKeys.join(" ") + "; do",
+            '  pkg="${key%@*}"; uid="${key#*@}"',
+            '  cdir="/data/user/$uid/$pkg/code_cache"',
+            '  [ -d "$cdir" ] && rm -f "$cdir"/.oat_rt_*',
             "done"
           );
         }
 
-        if (newlyDisabledPkgs.length > 0) {
+        if (newlyDisabledKeys.length > 0) {
           lines.push(
-            "for pkg in " + newlyDisabledPkgs.join(" ") + "; do",
-            '  for cdir in /data/user/*/"$pkg"/code_cache; do',
-            '    [ -d "$cdir" ] && rm -f "$cdir"/.oat_profile_meta',
-            "  done",
+            "for key in " + newlyDisabledKeys.join(" ") + "; do",
+            '  pkg="${key%@*}"; uid="${key#*@}"',
+            '  cdir="/data/user/$uid/$pkg/code_cache"',
+            '  [ -d "$cdir" ] && rm -f "$cdir"/.oat_profile_meta',
             "done"
           );
         }
 
-        if (changedPkgs.length > 0) {
+        if (changedKeys.length > 0) {
           lines.push(
-            "for pkg in " + changedPkgs.join(" ") + "; do",
-            '  am force-stop --user all "$pkg" >/dev/null 2>&1 || am force-stop "$pkg" >/dev/null 2>&1 || true',
+            "for key in " + changedKeys.join(" ") + "; do",
+            '  pkg="${key%@*}"; uid="${key#*@}"',
+            '  am force-stop --user "$uid" "$pkg" >/dev/null 2>&1 || true',
             "done"
           );
         }
@@ -926,21 +1091,21 @@
             const entry = rawLine.slice(10).trim();
             const eqIdx = entry.indexOf("=");
             if (eqIdx > 0) {
-              const p = entry.slice(0, eqIdx).trim();
+              const k = entry.slice(0, eqIdx).trim();
               const h = entry.slice(eqIdx + 1).trim();
-              if (isValidPkg(p) && HINT_RE.test(h)) {
-                savedHints.set(p, h);
+              if (isValidKey(k) && HINT_RE.test(h)) {
+                savedHints.set(k, h);
               }
             }
           }
-          for (const p of newlyDisabledPkgs) {
-            savedHints.delete(p);
+          for (const k of newlyDisabledKeys) {
+            savedHints.delete(k);
           }
-          savedBaselineSet = new Set(enabledPkgs);
+          savedBaselineSet = new Set(enabledKeys);
           rebuildSections();
           renderList();
-          const msg = changedPkgs.length > 0
-            ? "已保存并重置 " + changedPkgs.length + " 个变更应用"
+          const msg = changedKeys.length > 0
+            ? "已保存并重置 " + changedKeys.length + " 个变更实例"
             : "已保存";
           showBanner(msg, "ok");
           ksuToast(msg);
@@ -1042,6 +1207,8 @@
             '  esac',
             'done',
             'echo "related_modules: ${ZMODS:-none}"',
+            'echo "--- users ---"',
+            'pm list users 2>/dev/null || cmd user list 2>/dev/null || echo "(unavailable)"',
             'echo "--- scope.conf ---"',
             'CONF=""',
             'for p in /data/adb/modules_update/impad_ultra_zygisk/scope.conf /data/adb/modules/impad_ultra_zygisk/scope.conf /data/adb/impad_ultra_scope.conf; do',

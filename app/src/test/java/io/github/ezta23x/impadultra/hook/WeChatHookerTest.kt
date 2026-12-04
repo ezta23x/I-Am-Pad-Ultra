@@ -7,8 +7,6 @@ import org.junit.Test
 class WeChatHookerTest {
 
     private val workerProfile = "com.tencent.mm.app.s7"
-    private val loginUtil = "wc1.h0"
-    private val manualAuth = "pd1.g"
 
     @Test
     fun supportedWeChatProcess_allowsMainAndPushAndSkipsOtherSubprocesses() {
@@ -28,146 +26,67 @@ class WeChatHookerTest {
     }
 
     @Test
-    fun spoofEnabled_forWorkerProfileAndPadLoginStacks() {
+    fun spoofEnabled_forAuthAutoAuthNetworkAndObfuscatedStacks() {
         val workerStack = sequenceOf(
             "io.github.ezta23x.impadultra.hook.WeChatHooker\$hook\$1",
             "io.github.ezta23x.impadultra.zygisk.ArtHookBridgeRuntime",
             "java.lang.reflect.Method",
             "io.github.ezta23x.impadultra.zygisk.WkBr1",
-            "com.tencent.mm.ui.vk",
+            "com.tencent.mm.ui.ok",
             "com.tencent.mm.app.s7",
             "com.tencent.mm.app.MMApplicationLike",
         )
-        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(workerStack, workerProfile, loginUtil))
+        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(workerStack, workerProfile, "com.tencent.mm.ui.ok"))
 
-        val loginUtilStack = sequenceOf(
-            "LSPHooker_abc123",
+        val loginLaunchedFromLauncher = sequenceOf(
             "com.tencent.mm.ui.ok",
-            "wc1.h0",
             "com.tencent.mm.plugin.account.ui.LoginUI",
+            "com.tencent.mm.ui.LauncherUI",
         )
-        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(loginUtilStack, workerProfile, loginUtil))
+        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(loginLaunchedFromLauncher, workerProfile, "com.tencent.mm.ui.ok"))
 
-        val exDeviceStack = sequenceOf(
-            "com.tencent.mm.ui.vk",
-            "com.tencent.mm.plugin.login_exdevice.ui.LoginAsExDeviceUI",
-        )
-        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(exDeviceStack, workerProfile, loginUtil))
-
-        val switchAccountStack = sequenceOf(
-            "com.tencent.mm.ui.vk",
-            "com.tencent.mm.plugin.setting.ui.setting.SettingsSwitchAccountUI",
-        )
-        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(switchAccountStack, workerProfile, loginUtil))
-
-        val manualAuthStack = sequenceOf(
-            "com.tencent.mm.ui.vk",
+        val autoAuthStack = sequenceOf(
+            "com.tencent.mm.ui.ok",
             "pd1.g",
             "com.tencent.mm.modelbase.s1",
+            "com.tencent.mm.network.MMNativeNetComm",
         )
-        assertTrue(
-            WeChatHooker.shouldSpoofFoldableForStack(
-                classNames = manualAuthStack,
-                workerProfileClass = workerProfile,
-                loginUtilClass = loginUtil,
-                hookedUiClass = "com.tencent.mm.ui.vk",
-                manualAuthClass = manualAuth,
-            ),
-        )
-        assertFalse(
-            WeChatHooker.shouldSpoofFoldableForStack(
-                classNames = manualAuthStack,
-                workerProfileClass = workerProfile,
-                loginUtilClass = loginUtil,
-                hookedUiClass = "com.tencent.mm.ui.vk",
-                manualAuthClass = null,
-            ),
-        )
-    }
+        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(autoAuthStack, workerProfile, "com.tencent.mm.ui.ok"))
 
-    @Test
-    fun spoofDisabled_forChatFooterDensityVoipAndLauncherUiStacks() {
-        val chatFooterStack = sequenceOf(
-            "io.github.ezta23x.impadultra.zygisk.ArtHookBridgeRuntime",
-            "com.tencent.mm.ui.vk",
-            "com.tencent.mm.pluginsdk.ui.chat.ChatFooter",
-            "com.tencent.mm.ui.chatting.ChattingUIFragment",
-        )
-        assertFalse(WeChatHooker.shouldSpoofFoldableForStack(chatFooterStack, workerProfile, loginUtil))
-
-        val densityStack = sequenceOf(
-            "com.tencent.mm.ui.vk",
-            "gg5.f",
-            "com.tencent.mm.ui.LauncherUI",
-            "android.app.ActivityThread",
-        )
-        assertFalse(WeChatHooker.shouldSpoofFoldableForStack(densityStack, workerProfile, loginUtil))
-
-        val voipStack = sequenceOf(
-            "com.tencent.mm.ui.vk",
-            "com.tencent.mm.plugin.voip.model.v2protocal",
-            "com.tencent.mm.plugin.voip.ui.VideoActivity",
-        )
-        assertFalse(WeChatHooker.shouldSpoofFoldableForStack(voipStack, workerProfile, loginUtil))
-    }
-
-    @Test
-    fun spoofEnabled_withLibxposedUiWrappersAndDeepFramesAboveWorkerProfile() {
-        val lsposedChainStack = sequenceOf(
-            "io.github.libxposed.service.XposedBridge",
-            "io.github.libxposed.api.XposedInterface",
-            "EdHooker_xyz987",
-            "io.github.ezta23x.impadultra.hook.WeChatHooker\$hook\$1",
-            "com.tencent.mm.ui.vk",
-            "com.tencent.mm.ui.vk",
-            "com.tencent.mm.ui.vk",
-            "com.tencent.mm.app.s7",
-            "uu.d1",
-        )
-        assertTrue(
-            WeChatHooker.shouldSpoofFoldableForStack(
-                classNames = lsposedChainStack,
-                workerProfileClass = workerProfile,
-                loginUtilClass = loginUtil,
-                hookedUiClass = "com.tencent.mm.ui.vk",
-            ),
-        )
-
-        val lsposedLoginUtilChain = sequenceOf(
-            "io.github.libxposed.service.XposedBridge",
-            "LSPHooker_abcdef",
-            "io.github.libxposed.api.XposedInterface\$Chain",
-            "com.tencent.mm.ui.vk",
-            "com.tencent.mm.ui.vk",
+        val obfuscatedHelperStack = sequenceOf(
+            "com.tencent.mm.ui.ok",
             "wc1.h0",
-            "com.tencent.mm.plugin.account.ui.LoginUI",
+            "com.tencent.mm.kernel.g",
         )
-        assertTrue(
-            WeChatHooker.shouldSpoofFoldableForStack(
-                classNames = lsposedLoginUtilChain,
-                workerProfileClass = workerProfile,
-                loginUtilClass = loginUtil,
-                hookedUiClass = "com.tencent.mm.ui.vk",
-            ),
-        )
-
-        val deepAuthStack = (1..12).asSequence().map { "com.tencent.mm.wrapper.Helper$it" } +
-            sequenceOf("com.tencent.mm.app.s7", "com.tencent.mm.network.j1")
-        assertTrue(
-            WeChatHooker.shouldSpoofFoldableForStack(
-                classNames = deepAuthStack,
-                workerProfileClass = workerProfile,
-                loginUtilClass = loginUtil,
-                hookedUiClass = "com.tencent.mm.ui.vk",
-            ),
-        )
+        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(obfuscatedHelperStack, null, "com.tencent.mm.ui.ok"))
     }
 
     @Test
-    fun spoofFallsBackToTrue_whenAnchorClassesMissing() {
-        val unknownUiStack = sequenceOf("com.tencent.mm.ui.LauncherUI")
-        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(unknownUiStack, null, loginUtil))
-        assertTrue(WeChatHooker.shouldSpoofFoldableForStack(unknownUiStack, workerProfile, null))
+    fun spoofDisabled_forAllNineUiDenylistGroupsAndChatFooter() {
+        val uiStacks = listOf(
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.finder.feed.ui.FinderHomeUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.live.core.view.LiveVideoView"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.pluginsdk.ui.chat.ChatFooter", "com.tencent.mm.ui.chatting.ChattingUIFragment"),
+            sequenceOf("com.tencent.mm.ui.ok", "gg5.f", "com.tencent.mm.ui.LauncherUI", "android.app.ActivityThread"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.ui.NewChattingTabUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.ui.conversation.MainUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.sns.ui.SnsTimeLineUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.appbrand.ui.AppBrandUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.voip.model.v2protocal"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tenpay.android.wechat.MyKeyboardWindow"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.gallery.ui.AlbumPreviewUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.recordvideo.activity.MMRecordUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.textstatus.ui.TextStatusEditActivity"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.webview.ui.tools.WebViewUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.plugin.profile.ui.ContactInfoUI"),
+            sequenceOf("com.tencent.mm.ui.ok", "com.tencent.mm.framework.app.UIPageFragmentActivity"),
+        )
+        for (stack in uiStacks) {
+            assertFalse(
+                "Expected UI stack to be excluded from foldable spoofing",
+                WeChatHooker.shouldSpoofFoldableForStack(stack, workerProfile, "com.tencent.mm.ui.ok"),
+            )
+        }
     }
 
     @Test

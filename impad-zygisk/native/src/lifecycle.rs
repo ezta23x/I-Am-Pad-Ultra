@@ -152,8 +152,24 @@ enum HostKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UserScope {
+    All,
+    Single(i32),
+}
+
+impl UserScope {
+    fn matches(self, user_id: i32) -> bool {
+        match self {
+            UserScope::All => true,
+            UserScope::Single(id) => id == user_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ScopeEntry<'a> {
     pkg: &'a str,
+    user_scope: UserScope,
     adapter: Option<&'a str>,
 }
 
@@ -227,36 +243,64 @@ const DEXKIT_REL_PATH: &str = "payload/libdexkit32.so";
 const DEFAULT_ENABLED_ROOTS: &[&str] = &["com.tencent.mobileqq"];
 const SCOPE_CONF_REL_PATH: &CStr = c"scope.conf";
 
+fn parse_pkg_and_user(spec: &str) -> Option<(&str, UserScope)> {
+    match spec.split_once('@') {
+        Some((pkg, user_part)) => {
+            let pkg = pkg.trim();
+            let user_part = user_part.trim();
+            if pkg.is_empty() || user_part.is_empty() {
+                return None;
+            }
+            if user_part.eq_ignore_ascii_case("all") {
+                Some((pkg, UserScope::All))
+            } else {
+                let uid = user_part.parse::<i32>().ok().filter(|&u| u >= 0)?;
+                Some((pkg, UserScope::Single(uid)))
+            }
+        }
+        None => {
+            let pkg = spec.trim();
+            (!pkg.is_empty()).then_some((pkg, UserScope::All))
+        }
+    }
+}
+
 fn parse_scope_conf(text: &str) -> Vec<ScopeEntry<'_>> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .filter_map(|line| match line.split_once('=') {
-            Some((pkg, adapter)) => {
-                let pkg = pkg.trim();
-                if pkg.is_empty() {
-                    return None;
+        .filter_map(|line| {
+            let (target, adapter) = match line.split_once('=') {
+                Some((lhs, rhs)) => {
+                    let rhs = rhs.trim();
+                    (lhs.trim(), (!rhs.is_empty()).then_some(rhs))
                 }
-                let adapter = adapter.trim();
-                Some(ScopeEntry {
-                    pkg,
-                    adapter: (!adapter.is_empty()).then_some(adapter),
-                })
-            }
-            None => Some(ScopeEntry {
-                pkg: line,
-                adapter: None,
-            }),
+                None => (line, None),
+            };
+            let (pkg, user_scope) = parse_pkg_and_user(target)?;
+            Some(ScopeEntry {
+                pkg,
+                user_scope,
+                adapter,
+            })
         })
         .collect()
 }
 
-fn resolve_enabled_host(root: &str, conf_text: Option<&str>) -> Option<HostKind> {
+fn resolve_enabled_host(root: &str, user_id: i32, conf_text: Option<&str>) -> Option<HostKind> {
     match conf_text {
-        Some(text) => parse_scope_conf(text)
-            .into_iter()
-            .find(|entry| entry.pkg == root)
-            .map(|entry| infer_host_kind(root, entry.adapter)),
+        Some(text) => {
+            let entries = parse_scope_conf(text);
+            let matched = entries
+                .iter()
+                .find(|entry| entry.pkg == root && entry.user_scope == UserScope::Single(user_id))
+                .or_else(|| {
+                    entries
+                        .iter()
+                        .find(|entry| entry.pkg == root && entry.user_scope.matches(user_id))
+                });
+            matched.map(|entry| infer_host_kind(root, entry.adapter))
+        }
         None => DEFAULT_ENABLED_ROOTS
             .contains(&root)
             .then(|| infer_host_kind(root, None)),
@@ -366,6 +410,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
 
+    let user_id = uid / 100_000;
     let root = nice_name.split(':').next().unwrap_or("");
 
     // Owned directory fd received via Zygisk IPC; close on all exit paths so
@@ -377,7 +422,7 @@ pub unsafe fn do_pre_app_specialize(module: &mut ImpPadModule, args: *mut AppSpe
         return;
     }
     let scope_conf = read_scope_conf(raw_mod_fd);
-    let Some(host_kind) = resolve_enabled_host(root, scope_conf.as_deref()) else {
+    let Some(host_kind) = resolve_enabled_host(root, user_id, scope_conf.as_deref()) else {
         (*module.api).set_option(DLCLOSE_MODULE_LIBRARY);
         return;
     };
@@ -601,8 +646,10 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         loge!("Zygisk: ZygiskEntry.init failed");
     } else {
         logi!(
-            "Zygisk: ZygiskEntry.init completed for {} (dexkit={})",
+            "Zygisk: ZygiskEntry.init completed for {} (uid={}, user={}, dexkit={})",
             module.process_name,
+            libc::getuid(),
+            libc::getuid() / 100_000,
             dexkit_registered
         );
     }
@@ -640,11 +687,11 @@ mod tests {
     #[test]
     fn default_scope_enables_only_qq() {
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", None),
+            resolve_enabled_host("com.tencent.mobileqq", 0, None),
             Some(HostKind::QqCow)
         );
-        assert_eq!(resolve_enabled_host("com.tencent.mm", None), None);
-        assert_eq!(resolve_enabled_host("com.xingin.xhs", None), None);
+        assert_eq!(resolve_enabled_host("com.tencent.mm", 0, None), None);
+        assert_eq!(resolve_enabled_host("com.xingin.xhs", 0, None), None);
     }
 
     #[test]
@@ -652,14 +699,14 @@ mod tests {
         let empty = "";
         let comments = "# I'm Pad Ultra scope\n   # disabled all\n\n";
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", Some(empty)),
+            resolve_enabled_host("com.tencent.mobileqq", 0, Some(empty)),
             None
         );
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", Some(comments)),
+            resolve_enabled_host("com.tencent.mobileqq", 0, Some(comments)),
             None
         );
-        assert_eq!(resolve_enabled_host("com.tencent.mm", Some(comments)), None);
+        assert_eq!(resolve_enabled_host("com.tencent.mm", 0, Some(comments)), None);
     }
 
     #[test]
@@ -675,31 +722,73 @@ mod tests {
             "# com.tencent.mm\n",
         );
         assert_eq!(
-            resolve_enabled_host("com.tencent.mobileqq", Some(conf)),
+            resolve_enabled_host("com.tencent.mobileqq", 0, Some(conf)),
             Some(HostKind::QqCow)
         );
         assert_eq!(
-            resolve_enabled_host("com.xingin.xhs", Some(conf)),
+            resolve_enabled_host("com.tencent.mobileqq", 999, Some(conf)),
+            Some(HostKind::QqCow)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.xingin.xhs", 0, Some(conf)),
             Some(HostKind::NoDexKit)
         );
         assert_eq!(
-            resolve_enabled_host("com.tencent.mm2", Some(conf)),
+            resolve_enabled_host("com.tencent.mm2", 0, Some(conf)),
             Some(HostKind::WeChat)
         );
         assert_eq!(
-            resolve_enabled_host("com.custom.qq", Some(conf)),
+            resolve_enabled_host("com.custom.qq", 0, Some(conf)),
             Some(HostKind::QqCow)
         );
         assert_eq!(
-            resolve_enabled_host("com.custom.wx", Some(conf)),
+            resolve_enabled_host("com.custom.wx", 0, Some(conf)),
             Some(HostKind::WeChat)
         );
         assert_eq!(
-            resolve_enabled_host("com.custom.other", Some(conf)),
+            resolve_enabled_host("com.custom.other", 0, Some(conf)),
             Some(HostKind::Generic)
         );
-        assert_eq!(resolve_enabled_host("com.tencent.mm", Some(conf)), None);
-        assert_eq!(resolve_enabled_host("com.tencent.tim", Some(conf)), None);
+        assert_eq!(resolve_enabled_host("com.tencent.mm", 0, Some(conf)), None);
+        assert_eq!(resolve_enabled_host("com.tencent.tim", 0, Some(conf)), None);
+    }
+
+    #[test]
+    fn per_user_scope_isolates_main_and_dual_app_instances() {
+        let conf = concat!(
+            "com.tencent.mm@0\n",
+            "com.tencent.mobileqq@0\n",
+            "com.tencent.mobileqq@999\n",
+            "com.custom.wx@999=wechat\n",
+            "com.xingin.xhs@all\n",
+        );
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mm", 0, Some(conf)),
+            Some(HostKind::WeChat)
+        );
+        assert_eq!(resolve_enabled_host("com.tencent.mm", 999, Some(conf)), None);
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mobileqq", 0, Some(conf)),
+            Some(HostKind::QqCow)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.tencent.mobileqq", 999, Some(conf)),
+            Some(HostKind::QqCow)
+        );
+        assert_eq!(resolve_enabled_host("com.tencent.mobileqq", 10, Some(conf)), None);
+        assert_eq!(resolve_enabled_host("com.custom.wx", 0, Some(conf)), None);
+        assert_eq!(
+            resolve_enabled_host("com.custom.wx", 999, Some(conf)),
+            Some(HostKind::WeChat)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.xingin.xhs", 0, Some(conf)),
+            Some(HostKind::NoDexKit)
+        );
+        assert_eq!(
+            resolve_enabled_host("com.xingin.xhs", 999, Some(conf)),
+            Some(HostKind::NoDexKit)
+        );
     }
 
     #[test]

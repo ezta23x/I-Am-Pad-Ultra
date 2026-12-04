@@ -125,6 +125,18 @@ extern "C" fn jni_deoptimize_method(
     }
 }
 
+extern "C" fn jni_probe_interpreter_bridge(
+    env: *mut RawJNIEnv,
+    _class: jclass,
+    executable: jobject,
+) -> jboolean {
+    if crate::art::probe_interpreter_bridge(env, executable) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
 // ── ZygiskEntry JNI implementations ──────────────────────────────────────────
 
 unsafe fn get_class_loader(env: *mut RawJNIEnv, entry_class: jclass) -> jobject {
@@ -503,7 +515,7 @@ pub unsafe fn register_hook_bridge_natives(env: *mut RawJNIEnv, class_loader: jo
         return false;
     }
 
-    let mut methods: [JNINativeMethod; 6] = [
+    let mut methods: [JNINativeMethod; 7] = [
         JNINativeMethod {
             name: c"nativeGetArtMethod".as_ptr() as *mut c_char,
             signature: c"(Ljava/lang/reflect/Executable;)J".as_ptr() as *mut c_char,
@@ -534,10 +546,15 @@ pub unsafe fn register_hook_bridge_natives(env: *mut RawJNIEnv, class_loader: jo
             signature: c"(J)Z".as_ptr() as *mut c_char,
             fnPtr: jni_deoptimize_method as *mut c_void,
         },
+        JNINativeMethod {
+            name: c"nativeProbeInterpreterBridge".as_ptr() as *mut c_char,
+            signature: c"(Ljava/lang/reflect/Executable;)Z".as_ptr() as *mut c_char,
+            fnPtr: jni_probe_interpreter_bridge as *mut c_void,
+        },
     ];
 
     let fns = *env;
-    let ret = ((*fns).v1_6.RegisterNatives)(env, class, methods.as_mut_ptr(), 6);
+    let ret = ((*fns).v1_6.RegisterNatives)(env, class, methods.as_mut_ptr(), 7);
     ((*fns).v1_6.DeleteLocalRef)(env, class);
     if ret == 0 {
         logi!("Zygisk: ArtHookBridge natives registered");

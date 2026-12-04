@@ -63,6 +63,7 @@ static G_RUNTIME_INSTANCE: AtomicUsize = AtomicUsize::new(0); // Runtime::instan
 static G_SET_RUNTIME_DEBUG_STATE: AtomicUsize = AtomicUsize::new(0); // SetRuntimeDebugState
 static G_SET_JAVA_DEBUGGABLE: AtomicUsize = AtomicUsize::new(0); // SetJavaDebuggable
 static G_QUICK_TO_INTERP_BRIDGE: AtomicUsize = AtomicUsize::new(0); // art_quick_to_interpreter_bridge
+static G_DEOPT_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 
 // Hook record table
 struct HookRecord {
@@ -265,6 +266,48 @@ fn get_prot_for_addr(addr: usize) -> Option<c_int> {
         }
     }
     None
+}
+
+fn is_addr_in_libart_exec(addr: usize) -> bool {
+    if addr == 0 {
+        return false;
+    }
+    let fd = unsafe { libc::open(c"/proc/self/maps".as_ptr(), libc::O_RDONLY) };
+    if fd < 0 {
+        return false;
+    }
+    let mut bytes = Vec::with_capacity(65536);
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buf[..n as usize]);
+    }
+    unsafe {
+        libc::close(fd);
+    }
+    for line in bytes.split(|&b| b == b'\n') {
+        let s = std::str::from_utf8(line).unwrap_or("");
+        let mut parts = s.split_whitespace();
+        let range = parts.next().unwrap_or("");
+        let perms = parts.next().unwrap_or("");
+        if !perms.contains('x') {
+            continue;
+        }
+        let Some((ss, es)) = range.split_once('-') else {
+            continue;
+        };
+        let start = usize::from_str_radix(ss, 16).unwrap_or(0);
+        let end = usize::from_str_radix(es, 16).unwrap_or(0);
+        if addr >= start && addr < end {
+            let path = parts.nth(3).unwrap_or("");
+            let base = path.rsplit('/').next().unwrap_or(path);
+            return base == "libart.so" || base == "libartd.so";
+        }
+    }
+    false
 }
 
 // ── JNI initialization helpers ─────────────────────────────────────────────────────────────
@@ -616,7 +659,7 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
     if quick_to_interp != 0 {
         G_QUICK_TO_INTERP_BRIDGE.store(quick_to_interp, Ordering::Release);
     } else {
-        logw!("Zygisk: art_quick_to_interpreter_bridge unavailable; caller deoptimization disabled");
+        logw!("Zygisk: art_quick_to_interpreter_bridge ELF lookup missed; awaiting stub_probe");
     }
 
     *G_HOOK_RECORDS.lock().unwrap() = Some(HashMap::new());
@@ -624,11 +667,12 @@ pub fn init(env: *mut RawJNIEnv) -> bool {
     G_INITIALIZED.store(true, Ordering::Release);
 
     logi!(
-        "Zygisk: ART layout: method_size={} entry_offset={} access_flags_offset={} api={}",
+        "Zygisk: ART layout: method_size={} entry_offset={} access_flags_offset={} api={} quick_to_interp={:#x}",
         method_size,
         entry_point_offset,
         access_flags_offset,
-        api
+        api,
+        quick_to_interp
     );
     true
 }
@@ -824,14 +868,55 @@ pub fn unhook_method(_env: *mut RawJNIEnv, target_art: usize, backup_art: usize)
     0
 }
 
+/// Fallback probe for `art_quick_to_interpreter_bridge` when ELF symbol lookup fails
+/// (e.g., Android 16 hidden symbol + app namespace blocking `liblzma.so`).
+/// Caller must invoke the non-AOT stub method once before passing its Executable here
+/// so its quick entry point has resolved to `art_quick_to_interpreter_bridge`.
+pub fn probe_interpreter_bridge(env: *mut RawJNIEnv, stub_executable: jobject) -> bool {
+    if !is_initialized() || stub_executable.is_null() {
+        return false;
+    }
+    if G_QUICK_TO_INTERP_BRIDGE.load(Ordering::Acquire) != 0 {
+        return true;
+    }
+    let stub_art = get_art_method(env, stub_executable);
+    if stub_art == 0 {
+        return false;
+    }
+    let ep_off = G_ENTRY_POINT_OFFSET.load(Ordering::Relaxed);
+    let entry_point = unsafe { ((stub_art + ep_off) as *const usize).read_volatile() };
+    if is_addr_in_libart_exec(entry_point) {
+        G_QUICK_TO_INTERP_BRIDGE.store(entry_point, Ordering::Release);
+        logi!(
+            "Zygisk: art_quick_to_interpreter_bridge resolved via stub_probe={:#x}",
+            entry_point
+        );
+        true
+    } else {
+        logw!(
+            "Zygisk: stub_probe entry_point={:#x} is outside libart exec mapping",
+            entry_point
+        );
+        false
+    }
+}
+
+fn log_deopt_failure_once(reason: &str, target_art: usize) {
+    if !G_DEOPT_FAIL_LOGGED.swap(true, Ordering::AcqRel) {
+        logw!("Zygisk: deoptimize_method failed ({reason}) target={target_art:#x}");
+    }
+}
+
 /// Deoptimize a caller ArtMethod by clearing precompiled/fast-interpreter flags
 /// and routing its quick code entry point to `art_quick_to_interpreter_bridge`.
 pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
     if !is_initialized() || target_art == 0 {
+        log_deopt_failure_once("not_initialized_or_null", target_art);
         return false;
     }
     let interp_bridge = G_QUICK_TO_INTERP_BRIDGE.load(Ordering::Acquire);
     if interp_bridge == 0 {
+        log_deopt_failure_once("interp_bridge_unavailable", target_art);
         return false;
     }
 
@@ -843,6 +928,7 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
 
     let suspend = unsafe { ScopedArtSuspend::new("ArtHooker Deoptimizing") };
     if !suspend.active() {
+        log_deopt_failure_once("suspend_inactive", target_art);
         return false;
     }
 
@@ -861,6 +947,7 @@ pub fn deoptimize_method(_env: *mut RawJNIEnv, target_art: usize) -> bool {
         }
         let mut tw = WritableArtMethod::new();
         if !tw.acquire(target_art, method_size) {
+            log_deopt_failure_once("mprotect_failed", target_art);
             return false;
         }
         call_set_not_intrinsic(target_art);

@@ -29,7 +29,7 @@ internal class WeChatHooker : AppHooker {
 
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.WeChat"
-        private const val CALLERS_CACHE_KEY = "m_wc3"
+        private const val CALLERS_CACHE_KEY = "m_wc4"
         private const val STACK_INSPECT_DEPTH = 16
         private const val PUSH_PROCESS_SUFFIX = ":push"
         private const val TINKER_APPLICATION_CLASS = "com.tencent.tinker.loader.app.TinkerApplication"
@@ -54,6 +54,38 @@ internal class WeChatHooker : AppHooker {
             "com.tencent.mm.plugin.setting.ui.setting.SettingsSwitchAccount",
         )
 
+        // 9 stable non-obfuscated UI package/class groups + ChatFooter derived from WeChat 8.0.80
+        // full call-site scan (covering 90%+ of foldable UI adaptation callers).
+        private val UI_DENYLIST_PREFIXES = listOf(
+            // 1. Finder & live
+            "com.tencent.mm.plugin.finder.",
+            // 2. Live streaming / rendering
+            "com.tencent.mm.live.",
+            // 3. Main split-screen, chatting UI, conversation list, chat footer
+            "com.tencent.mm.ui.LauncherUI",
+            "com.tencent.mm.ui.NewChattingTabUI",
+            "com.tencent.mm.ui.chatting.",
+            "com.tencent.mm.ui.conversation.",
+            "com.tencent.mm.ui.FinderIconViewTipPreference",
+            "com.tencent.mm.pluginsdk.ui.chat.ChatFooter",
+            // 4. Moments (SNS)
+            "com.tencent.mm.plugin.sns.",
+            // 5. Mini programs (AppBrand)
+            "com.tencent.mm.plugin.appbrand.",
+            // 6. VoIP
+            "com.tencent.mm.plugin.voip.",
+            // 7. WeChat Pay secure keyboard
+            "com.tenpay.android.wechat.",
+            // 8. Gallery / camera / text status / webview / profile
+            "com.tencent.mm.plugin.gallery.",
+            "com.tencent.mm.plugin.recordvideo.",
+            "com.tencent.mm.plugin.textstatus.",
+            "com.tencent.mm.plugin.webview.",
+            "com.tencent.mm.plugin.profile.",
+            // 9. Activity rotation / config change
+            "com.tencent.mm.framework.app.UIPageFragmentActivity",
+        )
+
         internal fun isSupportedWeChatProcess(processName: String?): Boolean =
             processName.isNullOrBlank() ||
                 !processName.contains(':') ||
@@ -64,38 +96,33 @@ internal class WeChatHooker : AppHooker {
 
         internal fun isPadAuthCallerClass(
             className: String,
-            workerProfileClass: String?,
-            loginUtilClass: String?,
-            manualAuthClass: String? = null,
+            workerProfileClass: String? = null,
         ): Boolean {
             if (className.isBlank()) return false
-            if (
-                className == workerProfileClass ||
-                className == loginUtilClass ||
-                (manualAuthClass != null && className == manualAuthClass)
-            ) {
-                return true
-            }
+            if (workerProfileClass != null && className == workerProfileClass) return true
             return PAD_AUTH_PREFIXES.any { className.startsWith(it) }
+        }
+
+        internal fun isUiDenylistedCallerClass(className: String): Boolean {
+            if (className.isBlank()) return false
+            return UI_DENYLIST_PREFIXES.any { className.startsWith(it) }
         }
 
         internal fun shouldSpoofFoldableForStack(
             classNames: Sequence<String>,
-            workerProfileClass: String?,
-            loginUtilClass: String?,
+            workerProfileClass: String? = null,
             hookedUiClass: String? = null,
-            manualAuthClass: String? = null,
         ): Boolean {
-            // Safe fallback on unfamiliar WeChat versions where anchor classes could not be resolved.
-            if (workerProfileClass == null || loginUtilClass == null) {
-                return true
-            }
-            return classNames
+            val inspected = classNames
                 .filter { name ->
                     name != hookedUiClass && HOOK_FRAME_PREFIXES.none { name.startsWith(it) }
                 }
                 .take(STACK_INSPECT_DEPTH)
-                .any { isPadAuthCallerClass(it, workerProfileClass, loginUtilClass, manualAuthClass) }
+                .toList()
+            if (inspected.any { isPadAuthCallerClass(it, workerProfileClass) }) {
+                return true
+            }
+            return inspected.none { isUiDenylistedCallerClass(it) }
         }
     }
 
@@ -205,11 +232,7 @@ internal class WeChatHooker : AppHooker {
                         true
                     } else {
                         val wpCls = opt["m_w3"]?.declaringClass?.name
-                        val luCls = opt["m_w4"]?.declaringClass?.name
-                        val maCls = opt["m_w5"]?.declaringClass?.name
-                        wpCls == null ||
-                            luCls == null ||
-                            isPadAuthCallerClass(callerCls, wpCls, luCls, maCls)
+                        isPadAuthCallerClass(callerCls, wpCls) || !isUiDenylistedCallerClass(callerCls)
                     }
                 },
             )
@@ -234,16 +257,11 @@ internal class WeChatHooker : AppHooker {
             }
 
             val checkLoginAsPad = resolved.methods.getValue("m_w1")
-            val loginUtilClass = resolved.optionalMethods["m_w4"]?.declaringClass?.name
-            val manualAuthClass = resolved.optionalMethods["m_w5"]?.declaringClass?.name
-
             applyMainProcessHooks(
                 module = module,
                 checkLoginAsPad = checkLoginAsPad,
                 isFoldableOrTablet = isFoldableOrTablet,
                 workerProfileClass = workerProfileClass,
-                loginUtilClass = loginUtilClass,
-                manualAuthClass = manualAuthClass,
                 callers = resolved.callers,
                 sourceLabel = if (isEarlyAttempt) "early" else "attach",
             )
@@ -273,10 +291,6 @@ internal class WeChatHooker : AppHooker {
             ?: return false
         val workerProfileClass = cache.tryLoadCached("m_w3", classLoader, invalidateOnFailure = false)
             ?.declaringClass?.name
-        val loginUtilClass = cache.tryLoadCached("m_w4", classLoader, invalidateOnFailure = false)
-            ?.declaringClass?.name
-        val manualAuthClass = cache.tryLoadCached("m_w5", classLoader, invalidateOnFailure = false)
-            ?.declaringClass?.name
         val callers = cache.tryLoadCachedCallers(
             CALLERS_CACHE_KEY,
             classLoader,
@@ -288,8 +302,6 @@ internal class WeChatHooker : AppHooker {
             checkLoginAsPad = checkLoginAsPad,
             isFoldableOrTablet = isFoldableOrTablet,
             workerProfileClass = workerProfileClass,
-            loginUtilClass = loginUtilClass,
-            manualAuthClass = manualAuthClass,
             callers = callers,
             sourceLabel = "early cache",
         )
@@ -301,36 +313,28 @@ internal class WeChatHooker : AppHooker {
         checkLoginAsPad: Method,
         isFoldableOrTablet: Method,
         workerProfileClass: String?,
-        loginUtilClass: String?,
-        manualAuthClass: String?,
         callers: Collection<Executable>,
         sourceLabel: String,
     ) {
         val foldableUiClass = isFoldableOrTablet.declaringClass.name
 
         module.hookToReturn(checkLoginAsPad, true, protective = true)
-        if (workerProfileClass != null && loginUtilClass != null) {
-            module.hook(isFoldableOrTablet)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept { chain ->
-                    val frames = Throwable().stackTrace.asSequence().map { it.className }
-                    if (
-                        shouldSpoofFoldableForStack(
-                            classNames = frames,
-                            workerProfileClass = workerProfileClass,
-                            loginUtilClass = loginUtilClass,
-                            hookedUiClass = foldableUiClass,
-                            manualAuthClass = manualAuthClass,
-                        )
-                    ) {
-                        true
-                    } else {
-                        chain.proceed()
-                    }
+        module.hook(isFoldableOrTablet)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val frames = Throwable().stackTrace.asSequence().map { it.className }
+                if (
+                    shouldSpoofFoldableForStack(
+                        classNames = frames,
+                        workerProfileClass = workerProfileClass,
+                        hookedUiClass = foldableUiClass,
+                    )
+                ) {
+                    true
+                } else {
+                    chain.proceed()
                 }
-        } else {
-            module.hookToReturn(isFoldableOrTablet, true, protective = true)
-        }
+            }
 
         var deoptimized = 0
         for (caller in callers) {
@@ -341,8 +345,7 @@ internal class WeChatHooker : AppHooker {
         module.log(
             Log.INFO,
             TAG,
-            "WeChat hooked m_w1/m_w2 ($sourceLabel, scoped=${workerProfileClass != null && loginUtilClass != null}, " +
-                "manualAuth=${manualAuthClass != null}, deoptimized=$deoptimized/${callers.size})",
+            "WeChat hooked m_w1/m_w2 ($sourceLabel, mode=denylist, deoptimized=$deoptimized/${callers.size})",
         )
     }
 
@@ -590,28 +593,6 @@ internal class WeChatHooker : AppHooker {
                         paramTypes(Int::class.javaPrimitiveType!!)
                         returnType(Void.TYPE)
                         usingStrings("pad-android-", "reset DEVICE_TYPE: %s")
-                    }
-                }.singleOrNull()?.toDexMethod()
-            },
-            "m_w4" to {
-                findMethod {
-                    excludePackages("android", "androidx", "kotlin", "kotlinx")
-                    matcher {
-                        modifiers(Modifier.PUBLIC or Modifier.STATIC)
-                        paramCount(2)
-                        returnType(Void.TYPE)
-                        usingStrings("loginAsOtherDeviceBtn", "aspad")
-                    }
-                }.singleOrNull()?.toDexMethod()
-            },
-            "m_w5" to {
-                findMethod {
-                    excludePackages("android", "androidx", "kotlin", "kotlinx")
-                    matcher {
-                        name("onSceneEnd")
-                        paramCount(4)
-                        returnType(Void.TYPE)
-                        usingStrings("MicroMsg.AccountManualAuthUIC")
                     }
                 }.singleOrNull()?.toDexMethod()
             },

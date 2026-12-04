@@ -398,6 +398,27 @@ class ArtHookBridge : IHookBridge {
             }
         }
 
+        @JvmStatic
+        @Keep
+        private fun deoptProbeStub() {
+            // Intentionally empty: loaded via InMemoryDexClassLoader (no AOT code).
+            // Invoking once resolves its ArtMethod entry point to art_quick_to_interpreter_bridge.
+        }
+
+        internal fun ensureInterpreterBridgeReady() {
+            runCatching {
+                deoptProbeStub()
+                val stub = ArtHookBridge::class.java.getDeclaredMethod("deoptProbeStub").apply {
+                    isAccessible = true
+                }
+                nativeProbeInterpreterBridge(stub)
+            }.onFailure { t ->
+                runCatching {
+                    Log.w(TAG, "ensureInterpreterBridgeReady failed: ${t.message}")
+                }
+            }
+        }
+
         @JvmStatic private external fun nativeGetArtMethod(executable: Executable): Long
         @JvmStatic private external fun nativeHookMethod(
             targetArt: Long, backupArt: Long, bridgeArt: Long, hookId: Long,
@@ -406,6 +427,7 @@ class ArtHookBridge : IHookBridge {
         @JvmStatic private external fun nativeTrustDexFile(dexFile: DexFile): Boolean
         @JvmStatic private external fun nativeAllocateInstance(clazz: Class<*>): Any
         @JvmStatic private external fun nativeDeoptimizeMethod(targetArt: Long): Boolean
+        @JvmStatic private external fun nativeProbeInterpreterBridge(executable: Executable): Boolean
     }
 
     private inner class ArtUnhookHandle(

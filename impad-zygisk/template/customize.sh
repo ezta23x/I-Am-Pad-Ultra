@@ -168,36 +168,52 @@ init_default_scope() {
   out_conf=$1
   printf '%s\n' '# I'\''m Pad Ultra Zygisk scope' > "$out_conf"
 
-  pkg_candidates=$(
-    { pm list packages 2>/dev/null || cmd package list packages 2>/dev/null || true; } |
-      sed 's/^package://; s/\r$//'
+  user_ids=$(
+    { pm list users 2>/dev/null || cmd user list 2>/dev/null || true; } |
+      sed -n 's/.*UserInfo{\([0-9][0-9]*\):.*/\1/p' | sort -nu
   )
-
-  if [ -z "$pkg_candidates" ]; then
-    pkg_candidates=$(
-      for d in /data/user/0/* /data/data/*; do
-        [ -d "$d" ] && printf '%s\n' "${d##*/}"
-      done
+  if [ -z "$user_ids" ]; then
+    user_ids=$(
+      for udir in /data/user/*; do
+        [ -d "$udir" ] || continue
+        uid=${udir##*/}
+        printf '%s\n' "$uid" | grep -Eq '^[0-9]+$' && printf '%s\n' "$uid"
+      done | sort -nu
     )
   fi
+  [ -n "$user_ids" ] || user_ids="0"
 
-  matched=$(printf '%s\n' "$pkg_candidates" | grep -E '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' | sort -u)
   count=0
-  for pkg in $matched; do
-    [ "$pkg" = "io.github.ezta23x.impadultra" ] && continue
-    case "$pkg" in
-      *com.tencent.mobileqq*|*com.tencent.tim*|*com.tencent.mm*|*com.tencent.wework*|*com.alibaba.android.rimet*|*com.alibaba.dingtalk.global*|*com.xingin.xhs*|*com.xunmeng.pinduoduo*|*com.airchina.wecompro*|*com.zwfw.YueZhengYi*|*com.cscec.portal*|*cn.powerchina.pact*)
-        printf '%s\n' "$pkg" >> "$out_conf"
-        count=$((count + 1))
-        ;;
-    esac
+  for uid in $user_ids; do
+    pkg_candidates=$(
+      { pm list packages --user "$uid" 2>/dev/null || cmd package list packages --user "$uid" 2>/dev/null || true; } |
+        sed 's/^package://; s/\r$//'
+    )
+    if [ -z "$pkg_candidates" ] && [ -d "/data/user/$uid" ]; then
+      pkg_candidates=$(
+        for d in "/data/user/$uid"/*; do
+          [ -d "$d" ] && printf '%s\n' "${d##*/}"
+        done
+      )
+    fi
+
+    matched=$(printf '%s\n' "$pkg_candidates" | grep -E '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' | sort -u)
+    for pkg in $matched; do
+      [ "$pkg" = "io.github.ezta23x.impadultra" ] && continue
+      case "$pkg" in
+        *com.tencent.mobileqq*|*com.tencent.tim*|*com.tencent.mm*|*com.tencent.wework*|*com.alibaba.android.rimet*|*com.alibaba.dingtalk.global*|*com.xingin.xhs*|*com.xunmeng.pinduoduo*|*com.airchina.wecompro*|*com.zwfw.YueZhengYi*|*com.cscec.portal*|*cn.powerchina.pact*)
+          printf '%s@%s\n' "$pkg" "$uid" >> "$out_conf"
+          count=$((count + 1))
+          ;;
+      esac
+    done
   done
 
   if [ "$count" -eq 0 ]; then
-    printf '%s\n' 'com.tencent.mobileqq' >> "$out_conf"
+    printf '%s\n' 'com.tencent.mobileqq@0' >> "$out_conf"
     ui_print "  Initialized default scope (fallback: QQ)"
   else
-    ui_print "  Initialized default scope ($count installed compatible app(s))"
+    ui_print "  Initialized default scope ($count installed compatible instance(s))"
   fi
   ui_print "  Manage enabled apps & clones anytime in KernelSU WebUI"
 }
