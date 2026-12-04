@@ -169,4 +169,45 @@ class WeChatHookerTest {
         assertTrue(WeChatHooker.shouldSpoofFoldableForStack(unknownUiStack, null, loginUtil))
         assertTrue(WeChatHooker.shouldSpoofFoldableForStack(unknownUiStack, workerProfile, null))
     }
+
+    @Test
+    fun hookInstallGate_retriesOnPostAttachAfterEarlyFailureAndLocksAfterSuccess() {
+        val gate = WeChatHooker.HookInstallGate()
+        val scanFlags = mutableListOf<Boolean>()
+
+        assertFalse(gate.tryInstall(isEarlyAttempt = true) { allowScan ->
+            scanFlags += allowScan
+            false
+        })
+        assertFalse(gate.isInstalled)
+
+        assertFalse(gate.tryInstall(isEarlyAttempt = true) { allowScan ->
+            scanFlags += allowScan
+            false
+        })
+        assertFalse(gate.isInstalled)
+
+        assertTrue(gate.tryInstall(isEarlyAttempt = false) { allowScan ->
+            scanFlags += allowScan
+            true
+        })
+        assertTrue(gate.isInstalled)
+
+        assertTrue(gate.tryInstall(isEarlyAttempt = false) { allowScan ->
+            scanFlags += allowScan
+            false
+        })
+        assertTrue(gate.isInstalled)
+        assertTrue(scanFlags == listOf(true, false, true))
+
+        val earlySuccessGate = WeChatHooker.HookInstallGate()
+        var laterCalls = 0
+        assertTrue(earlySuccessGate.tryInstall(isEarlyAttempt = true) { true })
+        assertTrue(earlySuccessGate.tryInstall(isEarlyAttempt = false) {
+            laterCalls++
+            false
+        })
+        assertTrue(earlySuccessGate.isInstalled)
+        assertTrue(laterCalls == 0)
+    }
 }

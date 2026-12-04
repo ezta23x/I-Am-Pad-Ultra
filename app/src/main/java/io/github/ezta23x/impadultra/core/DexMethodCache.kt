@@ -238,6 +238,7 @@ internal class DexMethodCache private constructor(
         callersCacheKey: String,
         finders: Map<String, DexKitBridge.() -> DexMethod>,
         optionalFinders: Map<String, DexKitBridge.() -> DexMethod?> = emptyMap(),
+        invalidateOnFailure: Boolean = true,
         callerFilter: (targetKey: String, targetMethod: Method, callerClassName: String, optionalMethods: Map<String, Method?>) -> Boolean =
             { _, _, _, _ -> true },
     ): ResolvedHooks = synchronized(lock) {
@@ -245,7 +246,7 @@ internal class DexMethodCache private constructor(
         val resolved = LinkedHashMap<String, Method>(finders.size)
         val missing = LinkedHashMap<String, DexKitBridge.() -> DexMethod>()
         for ((key, finder) in finders) {
-            val cached = loadCachedMethod(key, classLoader)
+            val cached = loadCachedMethod(key, classLoader, invalidateOnFailure)
             if (cached != null) {
                 resolved[key] = cached
             } else {
@@ -260,7 +261,7 @@ internal class DexMethodCache private constructor(
                 null, "" -> missingOptional[key] = finder
                 OPTIONAL_ABSENT_SENTINEL -> resolvedOptional[key] = null
                 else -> {
-                    val cached = loadCachedMethod(key, classLoader)
+                    val cached = loadCachedMethod(key, classLoader, invalidateOnFailure)
                     if (cached != null) {
                         resolvedOptional[key] = cached
                     } else {
@@ -271,7 +272,7 @@ internal class DexMethodCache private constructor(
         }
 
         val cachedCallers = if (missing.isEmpty() && missingOptional.isEmpty()) {
-            loadCachedCallers(callersCacheKey, classLoader)
+            loadCachedCallers(callersCacheKey, classLoader, invalidateOnFailure)
         } else {
             null
         }
@@ -350,16 +351,23 @@ internal class DexMethodCache private constructor(
         }
     }
 
-    fun tryLoadCached(cacheKey: String, classLoader: ClassLoader): Method? = synchronized(lock) {
+    fun tryLoadCached(
+        cacheKey: String,
+        classLoader: ClassLoader,
+        invalidateOnFailure: Boolean = true,
+    ): Method? = synchronized(lock) {
         ensureLoaded()
-        return loadCachedMethod(cacheKey, classLoader)
+        return loadCachedMethod(cacheKey, classLoader, invalidateOnFailure)
     }
 
-    fun tryLoadCachedCallers(cacheKey: String, classLoader: ClassLoader): List<Executable>? =
-        synchronized(lock) {
-            ensureLoaded()
-            return loadCachedCallers(cacheKey, classLoader)
-        }
+    fun tryLoadCachedCallers(
+        cacheKey: String,
+        classLoader: ClassLoader,
+        invalidateOnFailure: Boolean = true,
+    ): List<Executable>? = synchronized(lock) {
+        ensureLoaded()
+        return loadCachedCallers(cacheKey, classLoader, invalidateOnFailure)
+    }
 
     fun save(cacheKey: String, dexMethod: DexMethod) = synchronized(lock) {
         ensureLoaded()
@@ -410,7 +418,11 @@ internal class DexMethodCache private constructor(
         initialized = true
     }
 
-    private fun loadCachedMethod(cacheKey: String, classLoader: ClassLoader): Method? {
+    private fun loadCachedMethod(
+        cacheKey: String,
+        classLoader: ClassLoader,
+        invalidateOnFailure: Boolean = true,
+    ): Method? {
         val serializedMethod = props.getProperty(cacheKey)?.takeIf { it.isNotBlank() } ?: return null
         if (serializedMethod == OPTIONAL_ABSENT_SENTINEL) return null
         return runCatching {
@@ -418,17 +430,29 @@ internal class DexMethodCache private constructor(
         }.onSuccess {
             logger(Log.DEBUG, TAG, "Cache hit [$cacheKey]: $it")
         }.onFailure {
-            props.remove(cacheKey)
-            flushProps()
-            logger(
-                Log.WARN,
-                TAG,
-                "Cached method invalid [$cacheKey], falling back to DexKit: ${it.message}",
-            )
+            if (invalidateOnFailure) {
+                props.remove(cacheKey)
+                flushProps()
+                logger(
+                    Log.WARN,
+                    TAG,
+                    "Cached method invalid [$cacheKey], falling back to DexKit: ${it.message}",
+                )
+            } else {
+                logger(
+                    Log.DEBUG,
+                    TAG,
+                    "Cached method deferred [$cacheKey]: ${it.message}",
+                )
+            }
         }.getOrNull()
     }
 
-    private fun loadCachedCallers(cacheKey: String, classLoader: ClassLoader): List<Executable>? {
+    private fun loadCachedCallers(
+        cacheKey: String,
+        classLoader: ClassLoader,
+        invalidateOnFailure: Boolean = true,
+    ): List<Executable>? {
         val raw = props.getProperty(cacheKey) ?: return null
         val descriptors = decodeExecutableDescriptors(raw) ?: return null
         val loaded = ArrayList<Executable>(descriptors.size)
@@ -442,9 +466,11 @@ internal class DexMethodCache private constructor(
                 }
             }.getOrNull()
             if (exec == null) {
-                props.remove(cacheKey)
-                flushProps()
-                logger(Log.WARN, TAG, "Cached callers invalid [$cacheKey], falling back to DexKit")
+                if (invalidateOnFailure) {
+                    props.remove(cacheKey)
+                    flushProps()
+                    logger(Log.WARN, TAG, "Cached callers invalid [$cacheKey], falling back to DexKit")
+                }
                 return null
             }
             loaded.add(exec)

@@ -1,13 +1,15 @@
 package io.github.ezta23x.impadultra.hook
 
+import android.app.Application
+import android.app.Instrumentation
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClassOrNull
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.DexMethodCache
-import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookToReturn
 import io.github.libxposed.api.XposedInterface
@@ -16,6 +18,7 @@ import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.wrap.DexMethod
 import java.lang.reflect.Executable
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.Continuation
@@ -96,6 +99,34 @@ internal class WeChatHooker : AppHooker {
         }
     }
 
+    internal class HookInstallGate {
+        private val lock = Any()
+        private val installed = AtomicBoolean(false)
+        private val earlyScanAttempted = AtomicBoolean(false)
+
+        val isInstalled: Boolean get() = installed.get()
+
+        fun tryInstall(
+            isEarlyAttempt: Boolean,
+            block: (allowEarlyScan: Boolean) -> Boolean,
+        ): Boolean {
+            if (installed.get()) return true
+            synchronized(lock) {
+                if (installed.get()) return true
+                val allowEarlyScan = if (isEarlyAttempt) {
+                    earlyScanAttempted.compareAndSet(false, true)
+                } else {
+                    true
+                }
+                val ok = runCatching { block(allowEarlyScan) }.getOrDefault(false)
+                if (ok) {
+                    installed.set(true)
+                }
+                return ok
+            }
+        }
+    }
+
     override fun matchesPackage(packageName: String): Boolean =
         packageName.contains("com.tencent.mm")
 
@@ -114,116 +145,205 @@ internal class WeChatHooker : AppHooker {
         if (!isSupportedWeChatProcess(processName)) {
             return
         }
-        attachBeforeWeChatStartup(module, param.classLoader) { context, classLoader ->
-            val cache = DexMethodCache(module, context)
+        attachBeforeWeChatStartup(module, param.classLoader) { context, classLoader, isEarlyAttempt, allowEarlyScan ->
+            installHooks(module, context, classLoader, processName, isEarlyAttempt, allowEarlyScan)
+        }
+    }
 
-            runCatching {
-                if (isPushProcess(processName)) {
-                    val cachedFoldable = cache.tryLoadCached("m_w2", classLoader)
-                    val cachedWorker = cache.tryLoadCached("m_w3", classLoader)
-                    if (cachedFoldable != null) {
-                        module.hookToReturn(cachedFoldable, true, protective = true)
-                        val cachedCallers = cache.tryLoadCachedCallers(CALLERS_CACHE_KEY, classLoader).orEmpty()
-                        val (deoptimized, total) = deoptimizePushCallers(
-                            module = module,
-                            workerMethod = cachedWorker,
-                            callers = cachedCallers,
-                        )
-                        module.log(
-                            Log.INFO,
-                            TAG,
-                            "WeChat :push hooked m_w2 from cache (deoptimized=$deoptimized/$total)",
-                        )
-                        return@runCatching
-                    }
-                }
+    private fun installHooks(
+        module: XposedModule,
+        context: Context,
+        classLoader: ClassLoader,
+        processName: String?,
+        isEarlyAttempt: Boolean,
+        allowEarlyScan: Boolean,
+    ): Boolean {
+        val cache = DexMethodCache(module, context)
+        val invalidateOnFailure = !isEarlyAttempt
 
-                val finders = buildRequiredFinders()
-                val optionalFinders = buildOptionalFinders()
-
-                val resolved = cache.findOrLoadAllWithCallers(
-                    classLoader = classLoader,
-                    callersCacheKey = CALLERS_CACHE_KEY,
-                    finders = finders,
-                    optionalFinders = optionalFinders,
-                    callerFilter = { key, targetMethod, callerCls, opt ->
-                        if (key == "m_w1" || callerCls == targetMethod.declaringClass.name) {
-                            true
-                        } else {
-                            val wpCls = opt["m_w3"]?.declaringClass?.name
-                            val luCls = opt["m_w4"]?.declaringClass?.name
-                            val maCls = opt["m_w5"]?.declaringClass?.name
-                            wpCls == null ||
-                                luCls == null ||
-                                isPadAuthCallerClass(callerCls, wpCls, luCls, maCls)
-                        }
-                    },
-                )
-
-                val isFoldableOrTablet = resolved.methods.getValue("m_w2")
-                val workerProfileMethod = resolved.optionalMethods["m_w3"]
-                val workerProfileClass = workerProfileMethod?.declaringClass?.name
-
-                if (isPushProcess(processName)) {
-                    module.hookToReturn(isFoldableOrTablet, true, protective = true)
+        return runCatching {
+            if (isPushProcess(processName)) {
+                val cachedFoldable = cache.tryLoadCached("m_w2", classLoader, invalidateOnFailure)
+                val cachedWorker = cache.tryLoadCached("m_w3", classLoader, invalidateOnFailure)
+                if (cachedFoldable != null) {
+                    module.hookToReturn(cachedFoldable, true, protective = true)
+                    val cachedCallers = cache.tryLoadCachedCallers(
+                        CALLERS_CACHE_KEY,
+                        classLoader,
+                        invalidateOnFailure,
+                    ).orEmpty()
                     val (deoptimized, total) = deoptimizePushCallers(
                         module = module,
-                        workerMethod = workerProfileMethod,
-                        callers = resolved.callers,
+                        workerMethod = cachedWorker,
+                        callers = cachedCallers,
                     )
                     module.log(
                         Log.INFO,
                         TAG,
-                        "WeChat :push hooked m_w2 after scan (deoptimized=$deoptimized/$total)",
+                        "WeChat :push hooked m_w2 from cache (deoptimized=$deoptimized/$total)",
                     )
-                    return@runCatching
+                    return@runCatching true
                 }
-
-                val checkLoginAsPad = resolved.methods.getValue("m_w1")
-                val foldableUiClass = isFoldableOrTablet.declaringClass.name
-                val loginUtilClass = resolved.optionalMethods["m_w4"]?.declaringClass?.name
-                val manualAuthClass = resolved.optionalMethods["m_w5"]?.declaringClass?.name
-
-                module.hookToReturn(checkLoginAsPad, true, protective = true)
-                if (workerProfileClass != null && loginUtilClass != null) {
-                    module.hook(isFoldableOrTablet)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept { chain ->
-                            val frames = Throwable().stackTrace.asSequence().map { it.className }
-                            if (
-                                shouldSpoofFoldableForStack(
-                                    classNames = frames,
-                                    workerProfileClass = workerProfileClass,
-                                    loginUtilClass = loginUtilClass,
-                                    hookedUiClass = foldableUiClass,
-                                    manualAuthClass = manualAuthClass,
-                                )
-                            ) {
-                                true
-                            } else {
-                                chain.proceed()
-                            }
-                        }
-                } else {
-                    module.hookToReturn(isFoldableOrTablet, true, protective = true)
+                if (isEarlyAttempt && !allowEarlyScan) {
+                    return@runCatching false
                 }
+            } else if (isEarlyAttempt && !allowEarlyScan) {
+                return@runCatching tryInstallFromCacheOnly(module, cache, classLoader)
+            }
 
-                var deoptimized = 0
-                for (caller in resolved.callers) {
-                    if (runCatching { module.deoptimize(caller) }.getOrDefault(false)) {
-                        deoptimized++
+            val finders = buildRequiredFinders()
+            val optionalFinders = buildOptionalFinders()
+
+            val resolved = cache.findOrLoadAllWithCallers(
+                classLoader = classLoader,
+                callersCacheKey = CALLERS_CACHE_KEY,
+                finders = finders,
+                optionalFinders = optionalFinders,
+                invalidateOnFailure = invalidateOnFailure,
+                callerFilter = { key, targetMethod, callerCls, opt ->
+                    if (key == "m_w1" || callerCls == targetMethod.declaringClass.name) {
+                        true
+                    } else {
+                        val wpCls = opt["m_w3"]?.declaringClass?.name
+                        val luCls = opt["m_w4"]?.declaringClass?.name
+                        val maCls = opt["m_w5"]?.declaringClass?.name
+                        wpCls == null ||
+                            luCls == null ||
+                            isPadAuthCallerClass(callerCls, wpCls, luCls, maCls)
                     }
-                }
+                },
+            )
+
+            val isFoldableOrTablet = resolved.methods.getValue("m_w2")
+            val workerProfileMethod = resolved.optionalMethods["m_w3"]
+            val workerProfileClass = workerProfileMethod?.declaringClass?.name
+
+            if (isPushProcess(processName)) {
+                module.hookToReturn(isFoldableOrTablet, true, protective = true)
+                val (deoptimized, total) = deoptimizePushCallers(
+                    module = module,
+                    workerMethod = workerProfileMethod,
+                    callers = resolved.callers,
+                )
                 module.log(
                     Log.INFO,
                     TAG,
-                    "WeChat hooked m_w1/m_w2 (scoped=${workerProfileClass != null && loginUtilClass != null}, " +
-                        "manualAuth=${manualAuthClass != null}, deoptimized=$deoptimized/${resolved.callers.size})",
+                    "WeChat :push hooked m_w2 after scan (deoptimized=$deoptimized/$total)",
                 )
-            }.onFailure {
+                return@runCatching true
+            }
+
+            val checkLoginAsPad = resolved.methods.getValue("m_w1")
+            val loginUtilClass = resolved.optionalMethods["m_w4"]?.declaringClass?.name
+            val manualAuthClass = resolved.optionalMethods["m_w5"]?.declaringClass?.name
+
+            applyMainProcessHooks(
+                module = module,
+                checkLoginAsPad = checkLoginAsPad,
+                isFoldableOrTablet = isFoldableOrTablet,
+                workerProfileClass = workerProfileClass,
+                loginUtilClass = loginUtilClass,
+                manualAuthClass = manualAuthClass,
+                callers = resolved.callers,
+                sourceLabel = if (isEarlyAttempt) "early" else "attach",
+            )
+            true
+        }.getOrElse {
+            if (isEarlyAttempt) {
+                module.log(
+                    Log.INFO,
+                    TAG,
+                    "WeChat early hook deferred until Application attach: ${it.message}",
+                )
+            } else {
                 module.log(Log.ERROR, TAG, "WeChat atomic pad hook skipped: ${it.message}")
             }
+            false
         }
+    }
+
+    private fun tryInstallFromCacheOnly(
+        module: XposedModule,
+        cache: DexMethodCache,
+        classLoader: ClassLoader,
+    ): Boolean {
+        val checkLoginAsPad = cache.tryLoadCached("m_w1", classLoader, invalidateOnFailure = false)
+            ?: return false
+        val isFoldableOrTablet = cache.tryLoadCached("m_w2", classLoader, invalidateOnFailure = false)
+            ?: return false
+        val workerProfileClass = cache.tryLoadCached("m_w3", classLoader, invalidateOnFailure = false)
+            ?.declaringClass?.name
+        val loginUtilClass = cache.tryLoadCached("m_w4", classLoader, invalidateOnFailure = false)
+            ?.declaringClass?.name
+        val manualAuthClass = cache.tryLoadCached("m_w5", classLoader, invalidateOnFailure = false)
+            ?.declaringClass?.name
+        val callers = cache.tryLoadCachedCallers(
+            CALLERS_CACHE_KEY,
+            classLoader,
+            invalidateOnFailure = false,
+        ).orEmpty()
+
+        applyMainProcessHooks(
+            module = module,
+            checkLoginAsPad = checkLoginAsPad,
+            isFoldableOrTablet = isFoldableOrTablet,
+            workerProfileClass = workerProfileClass,
+            loginUtilClass = loginUtilClass,
+            manualAuthClass = manualAuthClass,
+            callers = callers,
+            sourceLabel = "early cache",
+        )
+        return true
+    }
+
+    private fun applyMainProcessHooks(
+        module: XposedModule,
+        checkLoginAsPad: Method,
+        isFoldableOrTablet: Method,
+        workerProfileClass: String?,
+        loginUtilClass: String?,
+        manualAuthClass: String?,
+        callers: Collection<Executable>,
+        sourceLabel: String,
+    ) {
+        val foldableUiClass = isFoldableOrTablet.declaringClass.name
+
+        module.hookToReturn(checkLoginAsPad, true, protective = true)
+        if (workerProfileClass != null && loginUtilClass != null) {
+            module.hook(isFoldableOrTablet)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    val frames = Throwable().stackTrace.asSequence().map { it.className }
+                    if (
+                        shouldSpoofFoldableForStack(
+                            classNames = frames,
+                            workerProfileClass = workerProfileClass,
+                            loginUtilClass = loginUtilClass,
+                            hookedUiClass = foldableUiClass,
+                            manualAuthClass = manualAuthClass,
+                        )
+                    ) {
+                        true
+                    } else {
+                        chain.proceed()
+                    }
+                }
+        } else {
+            module.hookToReturn(isFoldableOrTablet, true, protective = true)
+        }
+
+        var deoptimized = 0
+        for (caller in callers) {
+            if (runCatching { module.deoptimize(caller) }.getOrDefault(false)) {
+                deoptimized++
+            }
+        }
+        module.log(
+            Log.INFO,
+            TAG,
+            "WeChat hooked m_w1/m_w2 ($sourceLabel, scoped=${workerProfileClass != null && loginUtilClass != null}, " +
+                "manualAuth=${manualAuthClass != null}, deoptimized=$deoptimized/${callers.size})",
+        )
     }
 
     private fun deoptimizePushCallers(
@@ -246,20 +366,20 @@ internal class WeChatHooker : AppHooker {
     }
 
     /**
-     * Installs WeChat hooks right after Tinker loads patch DEXes (`createDelegate`),
-     * before `MMApplicationLike.onBaseContextAttached` dispatches startup tasks.
+     * Tries to install WeChat hooks right after Tinker loads patch DEXes (`createDelegate` /
+     * `DefaultApplicationLike.onBaseContextAttached`), and if secondary DEXes are not loaded
+     * yet on that host build, retries after `TinkerApplication.onBaseContextAttached` and
+     * `Instrumentation.callApplicationOnCreate` instead of consuming a one-shot guard.
      */
     private fun attachBeforeWeChatStartup(
         module: XposedModule,
         hostClassLoader: ClassLoader,
-        action: (Context, ClassLoader) -> Unit,
+        action: (context: Context, classLoader: ClassLoader, isEarlyAttempt: Boolean, allowEarlyScan: Boolean) -> Boolean,
     ) {
-        val invoked = AtomicBoolean(false)
-        val runOnce: (Context, ClassLoader) -> Unit = { context, classLoader ->
-            if (invoked.compareAndSet(false, true)) {
-                runCatching { action(context, classLoader) }.onFailure {
-                    module.log(Log.ERROR, TAG, "Failed to install WeChat hooks: ${it.message}")
-                }
+        val gate = HookInstallGate()
+        val tryRun: (Context, ClassLoader, Boolean) -> Unit = { context, classLoader, isEarlyAttempt ->
+            gate.tryInstall(isEarlyAttempt) { allowEarlyScan ->
+                action(context, classLoader, isEarlyAttempt, allowEarlyScan)
             }
         }
 
@@ -271,6 +391,24 @@ internal class WeChatHooker : AppHooker {
                 ?.self
             if (tinkerAttach != null) {
                 runCatching { module.deoptimize(tinkerAttach) }
+                runCatching {
+                    module.hook(tinkerAttach)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            if (!gate.isInstalled) {
+                                val context = (chain.thisObject as? Context)?.takeIf { it.classLoader != null }
+                                    ?: (chain.args.firstOrNull() as? Context)
+                                val classLoader = context?.classLoader
+                                if (context != null && classLoader != null) {
+                                    tryRun(context, classLoader, false)
+                                }
+                            }
+                            result
+                        }
+                }.onFailure {
+                    module.log(Log.WARN, TAG, "TinkerApplication.onBaseContextAttached hook failed: ${it.message}")
+                }
             }
 
             val createDelegate = tinkerApplicationClass.resolve()
@@ -283,11 +421,13 @@ internal class WeChatHooker : AppHooker {
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept { chain ->
                             val delegate = chain.proceed()
-                            val context = (chain.thisObject as? Context)?.takeIf { it.classLoader != null }
-                                ?: (chain.args.firstOrNull() as? Context)
-                            val classLoader = delegate?.javaClass?.classLoader ?: context?.classLoader
-                            if (context != null && classLoader != null) {
-                                runOnce(context, classLoader)
+                            if (!gate.isInstalled) {
+                                val context = (chain.thisObject as? Context)?.takeIf { it.classLoader != null }
+                                    ?: (chain.args.firstOrNull() as? Context)
+                                val classLoader = delegate?.javaClass?.classLoader ?: context?.classLoader
+                                if (context != null && classLoader != null) {
+                                    tryRun(context, classLoader, true)
+                                }
                             }
                             delegate
                         }
@@ -309,14 +449,16 @@ internal class WeChatHooker : AppHooker {
                     module.hook(appLikeAttach)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept { chain ->
-                            val appLike = chain.thisObject
-                            val appContext = runCatching {
-                                appLike?.javaClass?.getMethod("getApplication")?.invoke(appLike) as? Context
-                            }.getOrNull()
-                            val context = appContext ?: (chain.args.firstOrNull() as? Context)
-                            val classLoader = appLike?.javaClass?.classLoader ?: context?.classLoader
-                            if (context != null && classLoader != null) {
-                                runOnce(context, classLoader)
+                            if (!gate.isInstalled) {
+                                val appLike = chain.thisObject
+                                val appContext = runCatching {
+                                    appLike?.javaClass?.getMethod("getApplication")?.invoke(appLike) as? Context
+                                }.getOrNull()
+                                val context = appContext ?: (chain.args.firstOrNull() as? Context)
+                                val classLoader = appLike?.javaClass?.classLoader ?: context?.classLoader
+                                if (context != null && classLoader != null) {
+                                    tryRun(context, classLoader, true)
+                                }
                             }
                             chain.proceed()
                         }
@@ -328,11 +470,45 @@ internal class WeChatHooker : AppHooker {
                     )
                 }
             }
+        } else {
+            runCatching {
+                val attachBaseContext = ContextWrapper::class.java.getDeclaredMethod(
+                    "attachBaseContext",
+                    Context::class.java,
+                ).apply { isAccessible = true }
+                module.hook(attachBaseContext)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (!gate.isInstalled && chain.thisObject is Application) {
+                            val app = chain.thisObject as Context
+                            tryRun(app, app.classLoader, false)
+                        }
+                        result
+                    }
+            }.onFailure {
+                module.log(Log.WARN, TAG, "ContextWrapper.attachBaseContext hook failed: ${it.message}")
+            }
         }
 
-        // Fallback for non-Tinker or atypical host builds sharing the single-invocation guard.
-        module.afterApplicationAttach(hostClassLoader, TAG) { context ->
-            runOnce(context, context.classLoader)
+        runCatching {
+            val callApplicationOnCreate = Instrumentation::class.java.getDeclaredMethod(
+                "callApplicationOnCreate",
+                Application::class.java,
+            ).apply { isAccessible = true }
+            module.hook(callApplicationOnCreate)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    if (!gate.isInstalled) {
+                        val app = chain.args.firstOrNull() as? Application
+                        if (app != null) {
+                            tryRun(app, app.classLoader, false)
+                        }
+                    }
+                    chain.proceed()
+                }
+        }.onFailure {
+            module.log(Log.WARN, TAG, "Instrumentation.callApplicationOnCreate hook failed: ${it.message}")
         }
     }
 

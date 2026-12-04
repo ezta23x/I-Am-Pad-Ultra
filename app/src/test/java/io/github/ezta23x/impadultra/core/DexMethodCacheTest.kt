@@ -76,4 +76,21 @@ class DexMethodCacheTest {
         val invalidated = DexMethodCache.forTesting(cacheDir, "201_2000_25")
         assertNull(invalidated.getRaw("m_w3"))
     }
+
+    @Test
+    fun tryLoadCached_preservesUnresolvedEntryWhenInvalidateOnFailureIsFalse() {
+        val cacheDir = tempFolder.newFolder("code_cache_defer")
+        val descriptor = "Lcom/example/SecondaryDexMissing;->foo()V"
+        val writer = DexMethodCache.forTesting(cacheDir, "300_1000_25")
+        writer.putRaw("m_w1", descriptor)
+
+        val reader = DexMethodCache.forTesting(cacheDir, "300_1000_25")
+        val cl = DexMethodCacheTest::class.java.classLoader!!
+
+        assertNull(reader.tryLoadCached("m_w1", cl, invalidateOnFailure = false))
+        assertEquals(descriptor, reader.getRaw("m_w1"))
+
+        assertNull(reader.tryLoadCached("m_w1", cl, invalidateOnFailure = true))
+        assertNull(reader.getRaw("m_w1"))
+    }
 }
