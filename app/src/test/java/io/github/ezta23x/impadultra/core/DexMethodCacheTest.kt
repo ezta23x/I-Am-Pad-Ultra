@@ -45,6 +45,18 @@ class DexMethodCacheTest {
         patchInfo.setLastModified(patchInfo.lastModified() + 5_000L)
         val updatedStamp = DexMethodCache.computeTinkerStamp(dataDir)
         assertTrue(updatedStamp != patchedStamp)
+
+        // Runtime lock/temp files, Properties timestamp comments, reordered/volatile keys, and mtime churn must NOT invalidate the cache.
+        File(tinkerDir, "info.lock").writeText("1")
+        File(tinkerDir, "tinker_temp").mkdirs()
+        patchInfo.writeText("#Fri Dec 05 00:38:00 CST 2026\nnew=def12345\ndir=odex\nis_protected_app=1\nold=abc\n")
+        patchInfo.setLastModified(patchInfo.lastModified() + 10_000L)
+        tinkerDir.setLastModified(tinkerDir.lastModified() + 10_000L)
+        assertEquals(updatedStamp, DexMethodCache.computeTinkerStamp(dataDir))
+
+        // A real patch-* directory change should still invalidate.
+        File(tinkerDir, "patch-641e634c").mkdirs()
+        assertTrue(DexMethodCache.computeTinkerStamp(dataDir) != updatedStamp)
     }
 
     @Test

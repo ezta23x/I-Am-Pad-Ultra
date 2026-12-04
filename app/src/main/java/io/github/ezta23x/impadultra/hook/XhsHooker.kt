@@ -60,13 +60,15 @@ internal class XhsHooker : AppHooker {
 
     internal fun installHooksForClass(module: XposedModule, clazz: Class<*>) {
         clazz.resolve().run {
-            val deviceTypeMethods = method { name("getDeviceType") }.map { it.self }
-            val savedDeviceTypeMethods = method { name("getSavedDeviceType") }.map { it.self }
-            val predictPadMethods = method { name("predictPad") }.map { it.self }
-            val updateCloudMethods = method {
-                name("updateCloudDeviceType")
-                parameters(String::class)
-            }.map { it.self }
+            val deviceTypeMethods = runCatching { method { name("getDeviceType") }.map { it.self } }.getOrDefault(emptyList())
+            val savedDeviceTypeMethods = runCatching { method { name("getSavedDeviceType") }.map { it.self } }.getOrDefault(emptyList())
+            val predictPadMethods = runCatching { method { name("predictPad") }.map { it.self } }.getOrDefault(emptyList())
+            val updateCloudMethods = runCatching {
+                method {
+                    name("updateCloudDeviceType")
+                    parameters(String::class)
+                }.map { it.self }
+            }.getOrDefault(emptyList())
 
             module.hookAllToReturn(deviceTypeMethods, PAD_DEVICE_TYPE, protective = true)
             module.hookAllToReturn(savedDeviceTypeMethods, PAD_DEVICE_TYPE, protective = true)

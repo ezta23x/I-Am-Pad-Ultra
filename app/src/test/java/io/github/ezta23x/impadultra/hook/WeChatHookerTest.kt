@@ -165,43 +165,56 @@ class WeChatHookerTest {
     }
 
     @Test
-    fun hookInstallGate_retriesOnPostAttachAfterEarlyFailureAndLocksAfterSuccess() {
+    fun hookInstallGate_retriesAfterFailureAndLocksAfterSuccess() {
         val gate = WeChatHooker.HookInstallGate()
-        val scanFlags = mutableListOf<Boolean>()
+        var attempts = 0
 
-        assertFalse(gate.tryInstall(isEarlyAttempt = true) { allowScan ->
-            scanFlags += allowScan
+        assertFalse(gate.tryInstall {
+            attempts++
             false
         })
         assertFalse(gate.isInstalled)
 
-        assertFalse(gate.tryInstall(isEarlyAttempt = true) { allowScan ->
-            scanFlags += allowScan
+        assertFalse(gate.tryInstall {
+            attempts++
             false
         })
         assertFalse(gate.isInstalled)
 
-        assertTrue(gate.tryInstall(isEarlyAttempt = false) { allowScan ->
-            scanFlags += allowScan
+        assertTrue(gate.tryInstall {
+            attempts++
             true
         })
         assertTrue(gate.isInstalled)
 
-        assertTrue(gate.tryInstall(isEarlyAttempt = false) { allowScan ->
-            scanFlags += allowScan
+        assertTrue(gate.tryInstall {
+            attempts++
             false
         })
         assertTrue(gate.isInstalled)
-        assertTrue(scanFlags == listOf(true, false, true))
-
-        val earlySuccessGate = WeChatHooker.HookInstallGate()
-        var laterCalls = 0
-        assertTrue(earlySuccessGate.tryInstall(isEarlyAttempt = true) { true })
-        assertTrue(earlySuccessGate.tryInstall(isEarlyAttempt = false) {
-            laterCalls++
-            false
-        })
-        assertTrue(earlySuccessGate.isInstalled)
-        assertTrue(laterCalls == 0)
+        assertTrue(attempts == 3)
     }
+
+    @Test
+    fun findMethodInHierarchy_findsInheritedMethodAndReturnsNullWhenAbsent() {
+        val inherited = io.github.ezta23x.impadultra.core.findMethodInHierarchy(
+            SubFixture::class.java,
+            "onBaseContextAttached",
+            String::class.java,
+        )
+        assertTrue(inherited != null && inherited.declaringClass == BaseFixture::class.java)
+        assertTrue(
+            io.github.ezta23x.impadultra.core.findMethodInHierarchy(
+                SubFixture::class.java,
+                "createDelegate",
+            ) == null,
+        )
+    }
+
+    private open class BaseFixture {
+        @Suppress("unused")
+        open fun onBaseContextAttached(tag: String) = Unit
+    }
+
+    private class SubFixture : BaseFixture()
 }

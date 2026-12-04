@@ -5,7 +5,6 @@ import android.app.Instrumentation
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
-import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.kavaref.extension.toClassOrNull
 import io.github.ezta23x.impadultra.BuildConfig
 import io.github.libxposed.api.XposedInterface
@@ -15,16 +14,35 @@ import org.luckypray.dexkit.wrap.DexMethod
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun findMethodInHierarchy(
+    clazz: Class<*>?,
+    name: String,
+    vararg paramTypes: Class<*>,
+): Method? {
+    var current: Class<*>? = clazz
+    while (current != null && current != Any::class.java) {
+        val match = runCatching {
+            current.declaredMethods.firstOrNull { method ->
+                method.name == name &&
+                    (paramTypes.isEmpty() || method.parameterTypes.contentEquals(paramTypes))
+            }
+        }.getOrNull()
+        if (match != null) {
+            match.isAccessible = true
+            return match
+        }
+        current = current.superclass
+    }
+    return null
+}
+
 internal fun XposedModule.afterApplicationAttach(
     hostClassLoader: ClassLoader,
     tag: String = BuildConfig.APPLICATION_ID,
     action: (Context) -> Unit,
 ) {
     val tinkerApplicationClass = "com.tencent.tinker.loader.app.TinkerApplication".toClassOrNull(hostClassLoader)
-    val tinkerMethod = tinkerApplicationClass?.resolve()
-        ?.method { name("onBaseContextAttached") }
-        ?.firstOrNull()
-        ?.self
+    val tinkerMethod = findMethodInHierarchy(tinkerApplicationClass, "onBaseContextAttached")
     val invoked = AtomicBoolean(false)
     val actionWrapper: (Context) -> Unit = { context ->
         if (invoked.compareAndSet(false, true)) {
