@@ -8,6 +8,7 @@ import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hasAnyClass
 import io.github.ezta23x.impadultra.core.hookAllToReturn
+import io.github.ezta23x.impadultra.core.isIgnoredAuxProcess
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -37,6 +38,9 @@ internal class XhsHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
+        if (isIgnoredAuxProcess(processName)) {
+            return
+        }
         if (DEVICE_INFO_CONTAINER.toClassOrNull(param.classLoader) != null) {
             installHooks(module, param.classLoader)
             return

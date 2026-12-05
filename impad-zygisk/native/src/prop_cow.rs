@@ -222,6 +222,15 @@ mod android_impl {
         val_slice[..new_value.len()].copy_from_slice(new_value.as_bytes());
         val_slice[new_value.len()..].fill(0);
         (*serial_ptr).store(new_serial, Ordering::Release);
+        libc::syscall(
+            libc::SYS_futex,
+            serial_ptr,
+            libc::FUTEX_WAKE,
+            libc::c_int::MAX,
+            std::ptr::null::<libc::timespec>(),
+            std::ptr::null::<u32>(),
+            0,
+        );
 
         if libc::mprotect(vma.start as *mut c_void, vma_len, libc::PROT_READ) != 0 {
             logw!(

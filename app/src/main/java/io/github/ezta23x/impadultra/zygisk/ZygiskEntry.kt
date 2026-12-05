@@ -6,6 +6,7 @@ import android.app.Application
 import android.app.Instrumentation
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.util.Log
 import androidx.annotation.Keep
 import io.github.ezta23x.impadultra.bridge.IHookBridge
@@ -27,6 +28,7 @@ object ZygiskEntry {
     private val entryLock = Any()
     private val moduleStarted = AtomicBoolean(false)
     private val activatedPackages: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val hookedFactories: MutableSet<Class<*>> = ConcurrentHashMap.newKeySet()
 
     @JvmStatic
     @Keep
@@ -186,8 +188,11 @@ object ZygiskEntry {
         targetRoot: String,
         processName: String,
     ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val factoryClass = appComponentFactory.javaClass
+        if (!hookedFactories.add(factoryClass)) return
         try {
-            val instantiateClassLoader = appComponentFactory.javaClass.getMethod(
+            val instantiateClassLoader = factoryClass.getMethod(
                 "instantiateClassLoader",
                 ClassLoader::class.java,
                 ApplicationInfo::class.java,

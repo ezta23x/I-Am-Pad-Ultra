@@ -5,12 +5,15 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <limits.h>
+#include <linux/futex.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
 
@@ -24,6 +27,8 @@
 #define FLAG_ZUI_OK (1 << 2)
 #define FLAG_VIVO_OK (1 << 3)
 #define FLAG_FOLD_FAILED (1 << 4)
+
+static pthread_mutex_t g_cow_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef enum {
     COW_UPDATED = 0,
@@ -297,6 +302,7 @@ static cow_result_t override_property_cow(
     memcpy(val_mut, new_value, new_len);
     memset(val_mut + new_len, 0, IMPAD_PROP_VALUE_MAX - new_len);
     __atomic_store_n(serial_mut, new_serial, __ATOMIC_RELEASE);
+    syscall(SYS_futex, serial_mut, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
 
     if (mprotect((void *)vma.start, (size_t)vma_len, PROT_READ) != 0) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "mprotect RO failed for %s: %d", vma.path, errno);
@@ -318,10 +324,12 @@ Java_io_github_ezta23x_impadultra_core_PropCowNative_nativeApplyPadProperties(
     (void)env;
     (void)clazz;
 
+    pthread_mutex_lock(&g_cow_lock);
     cow_result_t char_res = override_property_cow("ro.build.characteristics", "tablet", is_already_tablet_substr);
     cow_result_t fold_res = override_property_cow("persist.sys.muiltdisplay_type", "0", is_already_not_fold_display);
     cow_result_t zui_res = override_property_cow("ro.config.zui.devicetype", "PAD", is_already_zui_pad);
     cow_result_t vivo_res = override_property_cow("ro.vivo.device.type", "tablet", is_already_tablet_ci);
+    pthread_mutex_unlock(&g_cow_lock);
 
     jint mask = 0;
     if (is_cow_ok(char_res)) mask |= FLAG_CHAR_OK;

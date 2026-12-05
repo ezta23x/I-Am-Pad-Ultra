@@ -78,6 +78,7 @@ static G_HOOK_RECORDS: Mutex<Option<HashMap<usize, HookRecord>>> = Mutex::new(No
 
 // ── ScopedArtSuspend RAII wrapper ──────────────────────────────────────────────
 
+#[repr(C, align(16))]
 struct ScopedArtSuspend {
     storage: [u8; 256],
 }

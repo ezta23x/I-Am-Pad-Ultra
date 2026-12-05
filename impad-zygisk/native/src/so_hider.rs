@@ -118,6 +118,9 @@ unsafe fn remap_segment(start: usize, len: usize, orig_prot: c_int) -> bool {
     let mut written = 0usize;
     while written < len {
         let n = libc::write(mfd, (start + written) as *const _, len - written);
+        if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
         if n <= 0 {
             loge!("SoHider: remap: write to memfd failed");
             libc::close(mfd);

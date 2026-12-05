@@ -579,7 +579,6 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     ((*fns).v1_6.DeleteLocalRef)(module.env, parent);
     if cl.is_null() {
         loge!("Zygisk: failed to build InMemoryDexClassLoader");
-        module.dex_buffers.clear();
         return;
     }
 
@@ -591,7 +590,6 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     if entry_cls.is_null() {
         loge!("Zygisk: ZygiskEntry class not found");
         ((*fns).v1_6.DeleteGlobalRef)(module.env, cl);
-        module.dex_buffers.clear();
         return;
     }
 
@@ -599,7 +597,6 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         loge!("Zygisk: failed to register ZygiskEntry bootstrap JNI");
         ((*fns).v1_6.DeleteLocalRef)(module.env, entry_cls);
         ((*fns).v1_6.DeleteGlobalRef)(module.env, cl);
-        module.dex_buffers.clear();
         return;
     }
 
@@ -620,7 +617,6 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         ((*fns).v1_6.ExceptionClear)(module.env);
         ((*fns).v1_6.DeleteLocalRef)(module.env, entry_cls);
         ((*fns).v1_6.DeleteGlobalRef)(module.env, cl);
-        module.dex_buffers.clear();
         return;
     }
 
@@ -633,7 +629,6 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
         }
         ((*fns).v1_6.DeleteLocalRef)(module.env, entry_cls);
         ((*fns).v1_6.DeleteGlobalRef)(module.env, cl);
-        module.dex_buffers.clear();
         return;
     }
 
@@ -658,7 +653,6 @@ pub unsafe fn do_post_app_specialize(module: &mut ImpPadModule, _args: *const Ap
     ((*fns).v1_6.DeleteLocalRef)(module.env, entry_cls);
     if failed {
         ((*fns).v1_6.DeleteGlobalRef)(module.env, cl);
-        module.dex_buffers.clear();
         return;
     }
 

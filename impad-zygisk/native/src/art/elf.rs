@@ -463,14 +463,27 @@ fn find_loaded_library_base(target: &str) -> usize {
     }
 }
 
+fn has_abi_altering_suffix(suffix: &str) -> bool {
+    suffix.contains(".isra.")
+        || suffix.contains(".part.")
+        || suffix.contains(".cold")
+        || suffix.contains(".constprop.")
+}
+
 fn symbol_name_matches(name: &str, target: &str, prefix: bool) -> bool {
     if name == target {
         return true;
     }
-    if prefix {
-        return name.starts_with(target);
+    let Some(suffix) = name.strip_prefix(target) else {
+        return false;
+    };
+    if has_abi_altering_suffix(suffix) {
+        return false;
     }
-    name.starts_with(target) && name.as_bytes().get(target.len()) == Some(&b'.')
+    if prefix {
+        return true;
+    }
+    suffix.starts_with('.')
 }
 
 #[cfg(test)]
@@ -483,6 +496,11 @@ mod tests {
         assert!(symbol_name_matches(sym, sym, false));
         assert!(symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.llvm.1234", sym, false));
         assert!(symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.__uniq.99", sym, false));
+        assert!(!symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.isra.0", sym, false));
+        assert!(!symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.part.0", sym, false));
+        assert!(!symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.cold", sym, false));
+        assert!(!symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.constprop.0", sym, false));
+        assert!(!symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEb.isra.0", sym, true));
         assert!(!symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEbExtra", sym, false));
         assert!(symbol_name_matches("_ZN3art7Runtime17SetJavaDebuggableEbExtra", sym, true));
     }

@@ -6,8 +6,10 @@ import io.github.ezta23x.impadultra.BuildConfig
 import io.github.ezta23x.impadultra.core.AppHooker
 import io.github.ezta23x.impadultra.core.afterApplicationAttach
 import io.github.ezta23x.impadultra.core.hookAllToReturn
+import io.github.ezta23x.impadultra.core.isIgnoredAuxProcess
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import java.lang.reflect.Modifier
 
 internal class WeWorkHooker : AppHooker {
 
@@ -26,8 +28,11 @@ internal class WeWorkHooker : AppHooker {
                     .resolve()
                     .method {
                         name { it.startsWith("isAndroidPad") }
+                        emptyParameters()
                         returnType(Boolean::class)
-                    }.map { it.self }
+                    }.map { it.self }.filter {
+                        !Modifier.isAbstract(it.modifiers) && !it.isBridge && !it.isSynthetic
+                    }
             }.getOrDefault(emptyList())
             module.hookAllToReturn(
                 methods = methods,
@@ -45,6 +50,9 @@ internal class WeWorkHooker : AppHooker {
         param: XposedModuleInterface.PackageReadyParam,
         processName: String?,
     ) {
+        if (isIgnoredAuxProcess(processName)) {
+            return
+        }
         module.afterApplicationAttach(param.classLoader, TAG) { context ->
             hookServiceImpl(module, context.classLoader)
         }
