@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      has_secrets: ${{ steps.check_secrets.outputs.has_secrets }}
     steps:
       - uses: actions/checkout@v4
       - name: set up JDK 17
@@ -74,63 +76,6 @@ jobs:
         with:
           name: impad.ultra-debug apk
           path: app/build/outputs/apk/debug/*.apk
-
-      - name: Auto-publish Release
-        if: steps.check_secrets.outputs.has_secrets == 'true' && startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          VERSION="${TAG#v}"
-          APK_PATH="impad.ultra-${VERSION}-release.apk"
-          cp "dist-release/impad.ultra-release.apk" "$APK_PATH"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_PATH" --clobber
-          else
-            PRERELEASE_FLAG=""
-            if [[ "$TAG" == *-* ]]; then
-              PRERELEASE_FLAG="--prerelease"
-            fi
-            if [[ "$TAG" != *-* ]] && [ -s "impad-zygisk/changelog.md" ] && grep -Fq "$VERSION" "impad-zygisk/changelog.md"; then
-              gh release create "$TAG" "$APK_PATH" \
-                --title "I'm Pad Ultra $TAG" \
-                --notes-file "impad-zygisk/changelog.md"
-            else
-              gh release create "$TAG" "$APK_PATH" \
-                --title "I'm Pad Ultra $TAG" \
-                $PRERELEASE_FLAG \
-                --generate-notes
-            fi
-          fi
-
-      - name: Sync Release to LSPosed Repo
-        if: steps.check_secrets.outputs.has_secrets == 'true' && startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
-        env:
-          GH_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}
-          MAIN_TOKEN: ${{ github.token }}
-          MAIN_REPO: ${{ github.repository }}
-          SHOP_REPO: Xposed-Modules-Repo/io.github.ezta23x.impadultra
-          TAG: ${{ github.ref_name }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "LSPOSED_REPO_TOKEN not set; skipping LSPosed repo sync."
-            exit 0
-          fi
-          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
-          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION_NAME="${VERSION_NAME:-${TAG#v}}"
-          SHOP_TAG="${VERSION_CODE}-${VERSION_NAME}"
-          APK_PATH="impad.ultra-${VERSION_NAME}-release.apk"
-          cp "dist-release/impad.ultra-release.apk" "$APK_PATH"
-          NOTES=$(GH_TOKEN="$MAIN_TOKEN" gh release view "$TAG" --repo "$MAIN_REPO" --json body -q .body 2>/dev/null || true)
-          if [ -z "$NOTES" ]; then
-            NOTES="Release ${VERSION_NAME} (synced from https://github.com/${MAIN_REPO}/releases/tag/${TAG})"
-          fi
-          gh release delete "$SHOP_TAG" --repo "$SHOP_REPO" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$SHOP_TAG" "$APK_PATH" \
-            --repo "$SHOP_REPO" \
-            --title "$VERSION_NAME" \
-            --notes "$NOTES"
 
       - name: Sync README to LSPosed Repo
         if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || (startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')))
@@ -246,38 +191,74 @@ jobs:
           path: impad-zygisk/release/*.zip
           if-no-files-found: error
 
-      - name: Attach Zygisk module to Release
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Auto-publish Release
+        if: needs.build.outputs.has_secrets == 'true' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          ZIP=$(ls impad-zygisk/release/*.zip | head -1)
           VERSION="${TAG#v}"
-          echo "zygisk zip: $ZIP"
+          APK=$(find apk-artifacts -name "*.apk" | head -1)
+          ZIP=$(ls impad-zygisk/release/*.zip | head -1)
+          test -n "$APK"
           test -n "$ZIP"
-          cp "$ZIP" "impad.ultra-zygisk-${VERSION}.zip"
-          gh release upload "$TAG" "impad.ultra-zygisk-${VERSION}.zip" --clobber || true
-      - name: Attach Zygisk module to LSPosed Repo
-        if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+          APK_PATH="impad.ultra-${VERSION}-release.apk"
+          OUT_ZIP="impad.ultra-zygisk-${VERSION}.zip"
+          cp "$APK" "$APK_PATH"
+          cp "$ZIP" "$OUT_ZIP"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" "$OUT_ZIP" --clobber
+          else
+            PRERELEASE_FLAG=""
+            if [[ "$TAG" == *-* ]]; then
+              PRERELEASE_FLAG="--prerelease"
+            fi
+            if [[ "$TAG" != *-* ]] && [ -s "impad-zygisk/changelog.md" ] && grep -Fq "$VERSION" "impad-zygisk/changelog.md"; then
+              gh release create "$TAG" "$APK_PATH" "$OUT_ZIP" \
+                --title "I'm Pad Ultra $TAG" \
+                --notes-file "impad-zygisk/changelog.md"
+            else
+              gh release create "$TAG" "$APK_PATH" "$OUT_ZIP" \
+                --title "I'm Pad Ultra $TAG" \
+                $PRERELEASE_FLAG \
+                --generate-notes
+            fi
+          fi
+
+      - name: Sync Release to LSPosed Repo
+        if: needs.build.outputs.has_secrets == 'true' && startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
         env:
           GH_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}
+          MAIN_TOKEN: ${{ github.token }}
+          MAIN_REPO: ${{ github.repository }}
           SHOP_REPO: Xposed-Modules-Repo/io.github.ezta23x.impadultra
           TAG: ${{ github.ref_name }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "LSPOSED_REPO_TOKEN not set; skipping LSPosed repo Zygisk upload."
+            echo "LSPOSED_REPO_TOKEN not set; skipping LSPosed repo sync."
             exit 0
           fi
           VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_NAME="${VERSION_NAME:-${TAG#v}}"
           SHOP_TAG="${VERSION_CODE}-${VERSION_NAME}"
+          APK=$(find apk-artifacts -name "*.apk" | head -1)
           ZIP=$(ls impad-zygisk/release/*.zip | head -1)
+          test -n "$APK"
           test -n "$ZIP"
+          APK_PATH="impad.ultra-${VERSION_NAME}-release.apk"
           OUT_ZIP="impad.ultra-zygisk-${VERSION_NAME}.zip"
+          cp "$APK" "$APK_PATH"
           cp "$ZIP" "$OUT_ZIP"
-          gh release upload "$SHOP_TAG" "$OUT_ZIP" --repo "$SHOP_REPO" --clobber
+          NOTES=$(GH_TOKEN="$MAIN_TOKEN" gh release view "$TAG" --repo "$MAIN_REPO" --json body -q .body 2>/dev/null || true)
+          if [ -z "$NOTES" ]; then
+            NOTES="Release ${VERSION_NAME} (synced from https://github.com/${MAIN_REPO}/releases/tag/${TAG})"
+          fi
+          gh release delete "$SHOP_TAG" --repo "$SHOP_REPO" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$SHOP_TAG" "$APK_PATH" "$OUT_ZIP" \
+            --repo "$SHOP_REPO" \
+            --title "$VERSION_NAME" \
+            --notes "$NOTES"
 
       - name: Publish Zygisk updateJson
         if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
