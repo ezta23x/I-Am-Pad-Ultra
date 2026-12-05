@@ -103,7 +103,7 @@ See [impad-zygisk/README.md](impad-zygisk/README.md) for the native Zygisk modul
 
 ## Credits & License
 
-Inspired by and referencing: [Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad), [SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad), [NKU100/ImPad](https://github.com/NKU100/ImPad), [roro2239/TabletHook](https://github.com/roro2239/TabletHook), and [rkdawn/SimPad](https://github.com/rkdawn/SimPad).
+Inspired by and referencing: [Houvven/I-Am-Pad](https://github.com/Houvven/I-Am-Pad), [SymonChu/I-Am-Pad](https://github.com/SymonChu/I-Am-Pad), and [roro2239/TabletHook](https://github.com/roro2239/TabletHook).
 
 Built with Vibe Coding assistance for refactoring, reverse-engineering analysis, and adaptation.
 
