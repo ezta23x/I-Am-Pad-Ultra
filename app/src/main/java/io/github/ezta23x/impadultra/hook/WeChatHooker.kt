@@ -414,11 +414,30 @@ internal class WeChatHooker : AppHooker {
     }
 
     /**
-     * Tries to install WeChat hooks right after Tinker loads patch DEXes (`createDelegate` /
-     * `DefaultApplicationLike.onBaseContextAttached`), and if secondary DEXes are not loaded
-     * yet on that host build, retries after `TinkerApplication.onBaseContextAttached` and
-     * `Instrumentation.callApplicationOnCreate` instead of consuming a one-shot guard.
+     * Tries to install WeChat hooks right after Tinker loads patch DEXes (`createInlineFence` /
+     * `createDelegate` / `DefaultApplicationLike.onBaseContextAttached`), and if secondary DEXes
+     * are not loaded yet on that host build, retries after `TinkerApplication.onBaseContextAttached`
+     * and `Instrumentation.callApplicationOnCreate` instead of consuming a one-shot guard.
      */
+    private fun resolveInlineFenceClassLoader(tinkerApp: Any?, context: Context?): ClassLoader? {
+        val contextLoader = context?.classLoader ?: return null
+        if (tinkerApp == null) return contextLoader
+        val currentLoader = runCatching {
+            var current: Class<*>? = tinkerApp.javaClass
+            var field: java.lang.reflect.Field? = null
+            while (current != null && current != Any::class.java && field == null) {
+                field = runCatching { current.getDeclaredField("mCurrentClassLoader") }.getOrNull()
+                current = current.superclass
+            }
+            field?.apply { isAccessible = true }?.get(tinkerApp) as? ClassLoader
+        }.getOrNull()
+        return if (currentLoader != null && currentLoader !== contextLoader) {
+            null
+        } else {
+            currentLoader ?: contextLoader
+        }
+    }
+
     private fun attachBeforeWeChatStartup(
         module: XposedModule,
         hostClassLoader: ClassLoader,
@@ -458,6 +477,27 @@ internal class WeChatHooker : AppHooker {
                         }
                 }.onFailure {
                     module.log(Log.WARN, TAG, "TinkerApplication.onBaseContextAttached hook failed: ${it.message}")
+                }
+            }
+
+            val createInlineFence = findMethodInHierarchy(tinkerApplicationClass, "createInlineFence")
+            if (createInlineFence != null) {
+                runCatching {
+                    module.hook(createInlineFence)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            if (!gate.isInstalled) {
+                                val context = (chain.thisObject as? Context)?.takeIf { it.classLoader != null }
+                                    ?: (chain.args.firstOrNull() as? Context)
+                                val classLoader = resolveInlineFenceClassLoader(chain.thisObject, context)
+                                if (context != null && classLoader != null) {
+                                    tryRun(context, classLoader, true)
+                                }
+                            }
+                            chain.proceed()
+                        }
+                }.onFailure {
+                    module.log(Log.WARN, TAG, "TinkerApplication.createInlineFence hook failed: ${it.message}")
                 }
             }
 

@@ -25,8 +25,11 @@ internal class DingTalkHooker : AppHooker {
 
     companion object {
         private const val TAG = "${BuildConfig.APPLICATION_ID}.DingTalk"
+        private const val GLOBAL_PACKAGE = "com.alibaba.dingtalk.global"
         private const val LOGIN_V3_PACKAGE = "com.alibaba.android.user.login.v3"
         private const val THIRD_PARTY_MANAGER_CLASS = "$LOGIN_V3_PACKAGE.LoginThirdPartyManager"
+        private const val CN_LOGIN_HOST = "login.dingtalk.com"
+        private const val GLOBAL_LOGIN_HOST = "login.dingtalk.io"
 
         private const val KEY_FOLDABLE = "m_d1"
         private const val KEY_SCAN_FLAG = "m_d2"
@@ -34,6 +37,26 @@ internal class DingTalkHooker : AppHooker {
         private const val KEY_THIRD_PARTY_HIDE = "m_d4_hide"
         private const val KEY_THIRD_PARTY_SCAN = "m_d4_scan"
         private const val KEY_THIRD_PARTY_CONF = "m_d4_conf"
+        private const val KEY_GLOBAL_SCAN_URL = "m_d5_url"
+
+        internal fun isGlobalPackage(packageName: String): Boolean =
+            packageName.contains(GLOBAL_PACKAGE)
+
+        internal fun rewriteGlobalScanLoginUrl(url: String): String =
+            url.replace(CN_LOGIN_HOST, GLOBAL_LOGIN_HOST)
+
+        internal fun hookGlobalScanLoginUrl(module: XposedModule, method: Method) {
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (result is String && result.contains(CN_LOGIN_HOST)) {
+                        rewriteGlobalScanLoginUrl(result)
+                    } else {
+                        result
+                    }
+                }
+        }
 
         internal fun hookScanLoginLauncher(module: XposedModule, method: Method) {
             module.hook(method)
@@ -161,7 +184,7 @@ internal class DingTalkHooker : AppHooker {
 
     override fun matchesPackage(packageName: String): Boolean =
         packageName.contains("com.alibaba.android.rimet") ||
-            packageName.contains("com.alibaba.dingtalk.global")
+            isGlobalPackage(packageName)
 
     override fun matchesClassLoader(classLoader: ClassLoader?): Boolean =
         classLoader.hasAnyClass("com.alibaba.android.rimet.LauncherApplication")
@@ -174,8 +197,70 @@ internal class DingTalkHooker : AppHooker {
         if (isIgnoredAuxProcess(processName)) {
             return
         }
+        val isGlobal = isGlobalPackage(param.packageName)
         module.afterApplicationAttach(param.classLoader, TAG) { context ->
             val cache = DexMethodCache(module, context)
+            val optionalFinders = linkedMapOf<String, DexKitBridge.() -> DexMethod?>(
+                KEY_SCAN_FLAG to {
+                    findMethod {
+                        matcher {
+                            paramCount(0)
+                            returnType(Boolean::class.javaPrimitiveType!!)
+                            usingStrings("login_foldable_scan_android")
+                        }
+                    }.singleOrNull()?.toDexMethod()
+                },
+                KEY_SCAN_LAUNCHER to {
+                    findMethod {
+                        matcher {
+                            paramCount(2)
+                            paramTypes(
+                                Boolean::class.javaPrimitiveType!!,
+                                Boolean::class.javaPrimitiveType!!,
+                            )
+                            returnType(Void.TYPE)
+                            usingStrings("ClickSignAsTablet")
+                        }
+                    }.singleOrNull()?.toDexMethod()
+                },
+                KEY_THIRD_PARTY_HIDE to {
+                    findMethod {
+                        searchPackages(LOGIN_V3_PACKAGE)
+                        matcher {
+                            declaredClass(THIRD_PARTY_MANAGER_CLASS)
+                            paramCount(2)
+                            paramTypes(
+                                Boolean::class.javaPrimitiveType!!,
+                                Boolean::class.javaPrimitiveType!!,
+                            )
+                            returnType(Void.TYPE)
+                        }
+                    }.singleOrNull()?.toDexMethod()
+                },
+                KEY_THIRD_PARTY_SCAN to {
+                    findThirdPartyListenerMethod(
+                        methodName = "onScanLoginClicked",
+                        Boolean::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!,
+                    )
+                },
+                KEY_THIRD_PARTY_CONF to {
+                    findThirdPartyListenerMethod(methodName = "onAddConfClicked")
+                },
+            )
+            if (isGlobal) {
+                optionalFinders[KEY_GLOBAL_SCAN_URL] = {
+                    findMethod {
+                        matcher {
+                            modifiers(Modifier.STATIC)
+                            paramCount(1)
+                            paramTypes(Boolean::class.javaPrimitiveType!!)
+                            returnType(String::class.java)
+                            usingStrings("pad_call_back.htm", "FEShowFoldByPadTips")
+                        }
+                    }.singleOrNull()?.toDexMethod()
+                }
+            }
             val resolved = cache.findOrLoadBatch(
                 classLoader = context.classLoader,
                 finders = mapOf(
@@ -192,54 +277,7 @@ internal class DingTalkHooker : AppHooker {
                         }.single().toDexMethod()
                     },
                 ),
-                optionalFinders = mapOf(
-                    KEY_SCAN_FLAG to {
-                        findMethod {
-                            matcher {
-                                paramCount(0)
-                                returnType(Boolean::class.javaPrimitiveType!!)
-                                usingStrings("login_foldable_scan_android")
-                            }
-                        }.singleOrNull()?.toDexMethod()
-                    },
-                    KEY_SCAN_LAUNCHER to {
-                        findMethod {
-                            matcher {
-                                paramCount(2)
-                                paramTypes(
-                                    Boolean::class.javaPrimitiveType!!,
-                                    Boolean::class.javaPrimitiveType!!,
-                                )
-                                returnType(Void.TYPE)
-                                usingStrings("ClickSignAsTablet")
-                            }
-                        }.singleOrNull()?.toDexMethod()
-                    },
-                    KEY_THIRD_PARTY_HIDE to {
-                        findMethod {
-                            searchPackages(LOGIN_V3_PACKAGE)
-                            matcher {
-                                declaredClass(THIRD_PARTY_MANAGER_CLASS)
-                                paramCount(2)
-                                paramTypes(
-                                    Boolean::class.javaPrimitiveType!!,
-                                    Boolean::class.javaPrimitiveType!!,
-                                )
-                                returnType(Void.TYPE)
-                            }
-                        }.singleOrNull()?.toDexMethod()
-                    },
-                    KEY_THIRD_PARTY_SCAN to {
-                        findThirdPartyListenerMethod(
-                            methodName = "onScanLoginClicked",
-                            Boolean::class.javaPrimitiveType!!,
-                            Boolean::class.javaPrimitiveType!!,
-                        )
-                    },
-                    KEY_THIRD_PARTY_CONF to {
-                        findThirdPartyListenerMethod(methodName = "onAddConfClicked")
-                    },
-                ),
+                optionalFinders = optionalFinders,
             )
 
             resolved.methods[KEY_FOLDABLE]?.let { method ->
@@ -250,6 +288,11 @@ internal class DingTalkHooker : AppHooker {
             }
             resolved.optionalMethods[KEY_SCAN_LAUNCHER]?.let { method ->
                 hookScanLoginLauncher(module, method)
+            }
+            if (isGlobal) {
+                resolved.optionalMethods[KEY_GLOBAL_SCAN_URL]?.let { method ->
+                    hookGlobalScanLoginUrl(module, method)
+                }
             }
 
             val hideOverlayMethod = resolved.optionalMethods[KEY_THIRD_PARTY_HIDE]
