@@ -1,11 +1,11 @@
 # I'm Pad Ultra — Zygisk 模块
 
-`io.github.ezta23x.impadultra` 的 Zygisk 原生注入实现，无需安装 LSPosed 框架即可运行全部 11 款支持应用及对应多开分身的平板协同逻辑。
+`io.github.ezta23x.impadultra` 的 Zygisk 原生注入实现，无需安装 LSPosed 框架即可运行全部 12 款支持应用及对应多开分身的平板协同登录逻辑。
 
 ## 运行流程
 
 1. **`preAppSpecialize` · `zygote` 上下文**
-   - 校验用户应用 UID 范围与包名格式，排除系统服务及隔离沙盒进程后读取 `/data/adb/modules/impad_ultra_zygisk/scope.conf`；未启用应用以及拼多多非主进程、微信除主进程与 `:push` 外的其余子进程直接调用 `DLCLOSE_MODULE_LIBRARY` 卸载。支持任意自定义包名与多开分身包名。
+   - 校验用户应用 UID 范围与包名格式，排除系统服务及隔离沙盒进程后读取 `/data/adb/modules/impad_ultra_zygisk/scope.conf`（支持 `包名` 与 `包名@用户ID` 语法）；未启用应用以及拼多多非主进程、微信除主进程与 `:push` 外的其余子进程直接调用 `DLCLOSE_MODULE_LIBRARY` 卸载。支持任意自定义包名与多开分身包名。
    - 对 QQ / TIM 及对应分身：优先在当前进程内对 `/dev/__properties__` 执行写时复制覆盖 `ro.build.characteristics`、`persist.sys.muiltdisplay_type`、`ro.config.zui.devicetype`、`ro.vivo.device.type` 后立即 `dlclose`；OPPO / 一加 / 真我或缺少对应属性槽位的系统自动进入 Java 层系统接口适配路径。
    - 对需进入 Java 层 Hook 的宿主：读取页对齐内存缓冲中的 `xposed_api.dex` 与 `classes*.dex`，按需通过 `memfd` 加载 `libdexkit*.so` 并初始化 ART 跳板池。
 2. **`postAppSpecialize` · 应用进程上下文**

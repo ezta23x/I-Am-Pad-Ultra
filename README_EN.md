@@ -7,57 +7,36 @@
 ![Mode](https://img.shields.io/badge/Mode-Zygisk%20%7C%20LSPosed-orange.svg)
 [![Release](https://img.shields.io/github/v/release/yocolus/I-Am-Pad-Ultra?label=Release)](https://github.com/yocolus/I-Am-Pad-Ultra/releases/latest)
 
-Zygisk & LSPosed module to enable Pad / tablet multi-device login on Android phones for QQ, WeChat, TIM, WeCom, DingTalk, Xiaohongshu, and Pinduoduo while keeping native phone layouts and hardware identifiers intact.
+Dual-mode Zygisk & LSPosed module for Android that enables tablet co-login across multiple apps while keeping native phone UI layouts and real hardware identifiers intact.
 
 ---
 
 ## Overview
 
-Many mobile apps restrict an account to a single phone while allowing a simultaneous tablet session. **I'm Pad Ultra** lets your Android phone sign in as a companion tablet so two phones can stay online in parallel with synced messages, while keeping phone UI layouts, screen density, and hardware identifiers untouched.
+Most mobile apps restrict an account to one phone while permitting a simultaneous tablet session. **I'm Pad Ultra** signs your Android phone in as a companion tablet so multiple devices stay online in parallel:
 
-## Key Features
-
-- **Zero Device-Model Spoofing**: All 12 supported apps keep real `Build.MODEL` and hardware identifiers untouched alongside native phone UI layouts.
-- **Frameworkless Dual-Mode**: A single codebase powers both standalone Zygisk and LSPosed builds; Zygisk loads purely from memory without writing `.dex`/`.so` files to host directories and unloads immediately via `dlclose` for QQ / TIM on mainstream devices.
-- **Broad Coverage & App Clones**: Supports 12 mainstream and enterprise apps plus multi-instance clones; Zygisk first-install auto-enables installed compatible apps and clones, with search and clone management in KernelSU WebUI.
-- **Targeted & Power-Efficient**: WeChat restricts foldable spoofing by call stack, keeps `:push` stable, and skips unrelated subprocesses; obfuscated lookups are cached via `DexKit` in `code_cache`.
+- **Native Device Integrity**: None of the supported apps spoof `Build.MODEL` or device hardware identifiers, preserving native phone UI layouts and display density.
+- **Dual-Mode Architecture**: A single codebase powers both a frameworkless Zygisk module and an LSPosed module. Zygisk loads purely from memory and immediately unloads for non-target apps.
+- **Broad App & Clone Support**: Supports 12 mainstream and enterprise apps plus app clones, with independent per-user scope control for main and dual-app instances.
+- **Low Overhead & Cached Lookups**: QQ and TIM use a zero-hook path on mainstream devices; obfuscated targets are resolved via `DexKit` once and cached until app or hot-patch updates.
 
 ---
 
-## Modes & Downloads
+## Download & Installation
 
 Download matching builds from [GitHub Releases](https://github.com/yocolus/I-Am-Pad-Ultra/releases) or the [LSPosed Modules Repo](https://github.com/Xposed-Modules-Repo/io.github.ezta23x.impadultra/releases):
 
 | Mode | Artifact | Environment | Notes |
 | :--- | :--- | :--- | :--- |
-| **Zygisk Mode** | `impad.ultra-zygisk-*.zip` | KernelSU / Magisk Zygisk | Standalone without Xposed; skipped apps unload cleanly with zero overhead |
-| **LSPosed Mode** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | Convenient for existing LSPosed setups with per-app scope management |
+| **Zygisk Mode** | `impad.ultra-zygisk-*.zip` | KernelSU / Magisk Zygisk | Standalone without Xposed; includes online update check and WebUI |
+| **LSPosed Mode** | `impad.ultra-*-release.apk` | Root + LSPosed / LSPatch | Suitable for existing LSPosed setups with per-app scope selection |
 
-> **Do Not Double-Inject**: Either mode works standalone for all supported apps. **Never enable both Zygisk WebUI and LSPosed for the same app simultaneously.**
-
----
-
-## Supported Apps
-
-| App | Package Name | Tested Version | Behavior |
-| :--- | :--- | :--- | :--- |
-| **QQ** | `com.tencent.mobileqq` | `9.3.90` | Universal cross-brand tablet co-login while preserving native device info |
-| **TIM** | `com.tencent.tim` | `4.1.0` | Universal cross-brand tablet co-login |
-| **WeChat** | `com.tencent.mm` | `8.0.80` | Companion tablet login while keeping phone UI and background keep-alive |
-| **WeCom** | `com.tencent.wework` | `5.0.13` | Enable tablet multi-device co-login |
-| **DingTalk** | `com.alibaba.android.rimet` / `com.alibaba.dingtalk.global` | `9.0.10` / `9.0.110` | Companion tablet multi-device login for both Domestic and Global editions |
-| **Xiaohongshu** | `com.xingin.xhs` | `9.54.1` | Tablet multi-device login while keeping phone layout experience |
-| **Pinduoduo** | `com.xunmeng.pinduoduo` | `8.34.0` | Main-process tablet login while keeping phone product feed layout |
-| **Enterprise Clients** | `com.airchina.wecompro` / `com.zwfw.YueZhengYi` / `com.cscec.portal` / `cn.powerchina.pact` | — | Air China WeCom, YueZhengYi, CSCEC Portal, PowerChina Pact |
-
----
-
-## Installation & Usage
+> **Do Not Double-Inject**: Either mode runs all supported apps standalone. **Never enable both Zygisk and LSPosed for the same app simultaneously**; uncheck the app in the previous mode before switching.
 
 ### Zygisk Mode
-1. Flash `impad.ultra-zygisk-*.zip` in KernelSU with ZygiskNext or ReZygisk, or in Magisk with Zygisk enabled, then reboot.
-2. First installation automatically detects and enables installed compatible apps and clones; upgrades preserve your existing scope. Open the **WebUI** in KernelSU to search, toggle apps or clones, and tap **Save** to apply.
-3. Without WebUI, edit `/data/adb/modules/impad_ultra_zygisk/scope.conf`, one package name per line, then save and force-stop target apps.
+1. Flash `impad.ultra-zygisk-*.zip` in KernelSU (with ZygiskNext / ReZygisk) or Magisk with Zygisk enabled, then reboot.
+2. First installation auto-enables installed compatible apps and app clones; upgrades preserve your existing scope. Open the **WebUI** in KernelSU to search or toggle apps and clones per user space, then tap **Save**.
+3. Without WebUI, edit `/data/adb/modules/impad_ultra_zygisk/scope.conf`, one package name per line, or use `package@userId` to control main and dual-app spaces independently (e.g. `com.tencent.mm@0`, `com.tencent.mm@999`), then force-stop target apps.
 
 ### LSPosed Mode
 1. Install `impad.ultra-*-release.apk` and enable the module in LSPosed Manager.
@@ -65,21 +44,36 @@ Download matching builds from [GitHub Releases](https://github.com/yocolus/I-Am-
 
 ---
 
+## Supported Apps
+
+| App | Package Name | Tested Version | Notes |
+| :--- | :--- | :--- | :--- |
+| **QQ** | `com.tencent.mobileqq` | `9.3.90` | Zero-hook path on mainstream devices, cross-brand support |
+| **TIM** | `com.tencent.tim` | `4.1.0` | Shares QQ tablet co-login adapter |
+| **WeChat** | `com.tencent.mm` | `8.0.80` | Scoped to login/auth call chains; keeps `:push` stable |
+| **WeCom** | `com.tencent.wework` | `5.0.13` | Tablet co-login |
+| **DingTalk** | `com.alibaba.android.rimet` / `com.alibaba.dingtalk.global` | `9.0.10` / `9.0.110` | Supports both Domestic and Global editions |
+| **Xiaohongshu** | `com.xingin.xhs` | `9.54.1` | Tablet co-login |
+| **Pinduoduo** | `com.xunmeng.pinduoduo` | `8.34.0` | Main process only |
+| **Enterprise Clients** | `com.airchina.wecompro` / `com.zwfw.YueZhengYi` / `com.cscec.portal` / `cn.powerchina.pact` | — | Air China WeCom, YueZhengYi, CSCEC Portal, PowerChina Pact |
+
+---
+
 ## Notes & Troubleshooting
 
-- **Avoid Dual Injection**: Uncheck an app in LSPosed before enabling it in Zygisk WebUI; enabling both modes at once causes conflicts or unexpected logouts.
-- **Framework Injection Traces**: In LSPosed mode, mainstream QQ / TIM devices also run with zero method hooks, though framework-level injection traces cannot be hidden by the module itself; switch to Zygisk if risk control triggers.
-- **Multi-Brand Compatibility**: Primary testing is performed on Xiaomi devices while OPPO / OnePlus / realme devices rely on OEM feature-interface hooks and cannot achieve zero residency. Please report issues on other brands or custom ROMs with logs.
-- **Environment Hiding**: Pair with standard hiding setups such as Shamiko, Zygisk Assistant, or HMA if target apps detect Root, mounts, or manager packages.
-- **Reporting Issues**: Please submit device model, ROM, active mode, app version, and logs via [GitHub Issues](https://github.com/yocolus/I-Am-Pad-Ultra/issues).
+- **Framework Traces**: In LSPosed mode, QQ and TIM also use the zero-hook path on mainstream devices, though Xposed framework traces themselves cannot be hidden by the module; switch to Zygisk for stricter environments.
+- **Device Compatibility**: Primary testing is performed on Xiaomi devices. OPPO / OnePlus / realme devices rely on OEM system-feature adapters and cannot achieve zero residency. Please report issues on other brands or custom ROMs with logs.
+- **Environment Hiding**: Pair with standard hiding tools such as Shamiko, Zygisk Assistant, or HMA if target apps detect Root, mounts, or manager packages.
+- **Reporting Issues**: Submit device model, ROM, mode, app version, and logs via [GitHub Issues](https://github.com/yocolus/I-Am-Pad-Ultra/issues). Zygisk users can collect logs via **Copy diagnostic info** in WebUI.
 
 ---
 
 ## How It Works
 
-- **QQ / TIM**: On mainstream devices, both Zygisk and LSPosed modes apply process-local `/dev/__properties__` Copy-On-Write overrides for tablet detection properties so Native and Java reads match with zero method hooks. OPPO / OnePlus / realme / EEBBK devices automatically use OEM system-API adapters.
-- **WeChat / Xiaohongshu / Pinduoduo**: WeChat hooks right after hot-patch class loading completes, scoping foldable checks to login and authentication chains while adapting `:push` for reconnection; Xiaohongshu overrides local device-type getters and cloud classification updates; Pinduoduo injects only its main process.
-- **Signature Caching**: Hosts requiring obfuscation resolution scan target methods once via `DexKit` and persist descriptors in `code_cache` until host updates or hot-patches invalidate them.
+- **QQ / TIM**: Both Zygisk and LSPosed modes share process-local `/dev/__properties__` Copy-On-Write (COW) overrides for tablet detection properties so Native and Java reads match with zero method hooks. OPPO / OnePlus / realme / EEBBK devices automatically fall back to OEM system-feature hooks.
+- **WeChat**: Installs hooks after Tinker hot-patch class loading completes, restricting foldable spoofing by call-stack allowlist while adapting `:push` reconnection and skipping unrelated subprocesses.
+- **WeCom / DingTalk / Xiaohongshu / Pinduoduo**: Resolves decision points via direct class lookup or `DexKit`, skipping auxiliary render, sandbox, and crash-reporting processes; Pinduoduo injects only the main process.
+- **Signature Cache**: Obfuscated method descriptors resolved by `DexKit` are persisted in host `code_cache` with cross-process locking and atomic replacement, automatically invalidating on app or hot-patch updates.
 
 ---
 
