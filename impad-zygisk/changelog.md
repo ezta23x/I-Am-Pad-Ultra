@@ -1,1 +1,15 @@
-**Full Changelog**: https://github.com/yocolus/I-Am-Pad-Ultra/compare/v1.5.6...v1.5.7
+> **Zygisk 模式**：下载 `impad.ultra-zygisk-1.5.7.zip`，刷入后重启即可，支持在线检查更新与 WebUI 管理作用域。
+> **LSPosed 模式**：下载 `impad.ultra-1.5.7-release.apk`，勾选目标应用后强行停止目标应用重开。
+> **注意**：请勿在 Zygisk 与 LSPosed 中同时对同一应用生效。
+
+### 更新说明
+
+- **微信冷启动掉线修复**：修复部分机型冷启动偶发掉登录及多进程缓存写入冲突，热更新后可正确失效重扫。
+- **QQ 零 Hook 统一**：统一 LSPosed 与 Zygisk 模式的原生属性覆写逻辑，优化 vivo 等机型的零 Hook 判定。
+- **多应用进程过滤**：为企业微信、定制版企微、钉钉和小红书跳过无关辅助进程，收紧方法匹配条件。
+- **Zygisk 底层修复**：修复注入失败时的内存释放问题，优化 ART 符号匹配与旧版 Android 兼容。
+
+### 升级建议
+
+- Zygisk 用户覆盖刷入并重启即可，原有配置自动保留；
+- LSPosed 用户覆盖安装后强行停止目标应用重开。
