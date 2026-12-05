@@ -91,10 +91,16 @@ jobs:
             if [[ "$TAG" == *-* ]]; then
               PRERELEASE_FLAG="--prerelease"
             fi
-            gh release create "$TAG" "$APK_PATH" \
-              --title "I'm Pad Ultra $TAG" \
-              $PRERELEASE_FLAG \
-              --generate-notes
+            if [[ "$TAG" != *-* ]] && [ -s "impad-zygisk/changelog.md" ] && grep -Fq "$VERSION" "impad-zygisk/changelog.md"; then
+              gh release create "$TAG" "$APK_PATH" \
+                --title "I'm Pad Ultra $TAG" \
+                --notes-file "impad-zygisk/changelog.md"
+            else
+              gh release create "$TAG" "$APK_PATH" \
+                --title "I'm Pad Ultra $TAG" \
+                $PRERELEASE_FLAG \
+                --generate-notes
+            fi
           fi
 
       - name: Sync Release to LSPosed Repo
